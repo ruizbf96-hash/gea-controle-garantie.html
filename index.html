@@ -2076,6 +2076,7 @@ window.generatePDF=async function(){
   const montant=montantTot>0?montantTot.toFixed(2).replace('.',','):'—';
   const delai=document.getElementById('f-delai').value||'';
   const typegar=document.getElementById('f-typegar').value||'';
+  const technicien=(document.getElementById('f-tech1')?document.getElementById('f-tech1').value:'').trim();
   const commentaires=document.getElementById('f-commentaires').value||'';
   const def1=document.getElementById('f-defaut1').value||'';
   const def2=document.getElementById('f-defaut2').value||'';
@@ -2147,6 +2148,7 @@ window.generatePDF=async function(){
     ['Châssis (VIN)',vin,false],['CCS',ccs,false],
     ['Date OR',fmtDateSlash(date),false],['Montant total',montant!=='—'?montant+' €':'—',true],
   ];
+  if(technicien)champs.push(['Technicien',technicien,false]);
   if(typegar)champs.push(['Type de garantie',typegar,false]);
   if(codedommage)champs.push(['Code dommage',codedommage,false]);
   const nbLignes=Math.ceil(champs.length/2);
