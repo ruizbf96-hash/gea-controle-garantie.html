@@ -1158,7 +1158,7 @@ Ces ${_ocrImages.length} images sont les PARTIES SUCCESSIVES d'un MÊME écran d
         const vinCheck=await fetch('https://api.anthropic.com/v1/messages',{
           method:'POST',
           headers:{'Content-Type':'application/json','x-api-key':apiKey,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
-          body:JSON.stringify({model:'claude-sonnet-5-5',max_tokens:300,temperature:0,messages:[{role:'user',content:[
+          body:JSON.stringify({model:'claude-sonnet-5-5',max_tokens:300,messages:[{role:'user',content:[
             {type:'image',source:{type:'base64',media_type:'image/png',data:vinCropB64}},
             {type:'text',text:`TÂCHE : lire le numéro de châssis (VIN) dans cette image zoomée (17 caractères après "Châssis" ou "VIN").
 Lis CHAQUE caractère un par un. Format exact (17 lignes) :
