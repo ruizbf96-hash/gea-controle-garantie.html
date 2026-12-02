@@ -840,36 +840,80 @@ document.addEventListener('paste',e=>{
 
 // ── Capture écran native ──
 let _capBlob=null;
-window.startCapture=async function(){
-  try{
-    document.getElementById('cap-modal').classList.add('open');
-    document.getElementById('cap-status').textContent='Sélectionnez la fenêtre DCSnet ou SAGA...';
-    document.getElementById('cap-preview').style.display='none';
-    document.getElementById('cap-confirm').style.display='none';
-    const stream=await navigator.mediaDevices.getDisplayMedia({video:{cursor:'never'},audio:false});
-    const track=stream.getVideoTracks()[0];
-    const ic=new ImageCapture(track);
-    const bm=await ic.grabFrame();
-    stream.getTracks().forEach(t=>t.stop());
-    const cv=document.createElement('canvas');
-    cv.width=bm.width;cv.height=bm.height;
-    cv.getContext('2d').drawImage(bm,0,0);
-    cv.toBlob(blob=>{
-      _capBlob=blob;
-      const img=document.getElementById('cap-preview');
-      img.src=URL.createObjectURL(blob);img.style.display='block';
-      document.getElementById('cap-status').textContent='Aperçu — confirmez pour analyser';
-      document.getElementById('cap-confirm').style.display='inline-flex';
-    },'image/png');
-  }catch(e){
-    document.getElementById('cap-status').textContent='Capture annulée ou non supportée (Chrome/Edge requis)';
-    console.error(e);
-  }
-};
-window.confirmCapture=function(){
-  if(_capBlob){
-    document.getElementById('cap-modal').classList.remove('open');
-    handleOcrFile(_capBlob);
+window.startCapture = async function() {
+  const modal = document.getElementById('cap-modal');
+  const status = document.getElementById('cap-status');
+  const preview = document.getElementById('cap-preview');
+  const confirmBtn = document.getElementById('cap-confirm');
+
+  try {
+    modal.classList.add('open');
+    status.textContent = 'Cliquez sur un onglet dans la liste, puis sur « Partager »...';
+    preview.style.display = 'none';
+    confirmBtn.style.display = 'none';
+
+    const stream = await navigator.mediaDevices.getDisplayMedia({
+      video: {
+        cursor: 'never'
+      },
+      audio: false
+    });
+
+    const video = document.createElement('video');
+    video.srcObject = stream;
+    video.muted = true;
+    video.playsInline = true;
+
+    // Attendre que les dimensions réelles de l'onglet soient disponibles
+    await new Promise((resolve, reject) => {
+      video.onloadedmetadata = async () => {
+        try {
+          await video.play();
+          // Attendre que Chrome réveille et dessine l'onglet (surtout s'il était en arrière-plan)
+          const checkReady = () => {
+            if (video.videoWidth > 0 && video.videoHeight > 0) {
+              setTimeout(resolve, 300); // 300ms de marge pour le rendu complet de l'onglet
+            } else {
+              requestAnimationFrame(checkReady);
+            }
+          };
+          checkReady();
+        } catch (err) {
+          reject(err);
+        }
+      };
+    });
+
+    const cv = document.createElement('canvas');
+    cv.width = video.videoWidth;
+    cv.height = video.videoHeight;
+    const ctx = cv.getContext('2d');
+    ctx.drawImage(video, 0, 0, cv.width, cv.height);
+
+    // Couper le partage immédiatement après la capture
+    stream.getTracks().forEach(t => t.stop());
+    video.srcObject = null;
+
+    cv.toBlob(blob => {
+      if (!blob) {
+        status.textContent = 'Erreur lors de la génération de l\'image.';
+        return;
+      }
+      _capBlob = blob;
+      preview.src = URL.createObjectURL(blob);
+      preview.style.display = 'block';
+      status.textContent = 'Aperçu de l\'onglet — confirmez pour analyser';
+      confirmBtn.style.display = 'inline-flex';
+    }, 'image/png');
+
+  } catch (e) {
+    if (e.name === 'NotAllowedError') {
+      modal.classList.remove('open');
+      toast('Capture annulée', 'info');
+    } else {
+      status.textContent = 'Erreur : ' + e.message;
+      console.error('Erreur capture onglet :', e);
+    }
   }
 };
 
