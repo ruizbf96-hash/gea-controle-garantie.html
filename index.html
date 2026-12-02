@@ -840,25 +840,34 @@ document.addEventListener('paste',e=>{
 
 // ── Capture écran native ──
 let _capBlob=null;
-window.startCapture = async function() {
-  const modal = document.getElementById('cap-modal');
-  const status = document.getElementById('cap-status');
-  const preview = document.getElementById('cap-preview');
-  const confirmBtn = document.getElementById('cap-confirm');
+window.confirmCapture = async function() {
+  if (!_capBlob) {
+    toast('Aucune capture disponible', 'error');
+    return;
+  }
+  const blobToUse = _capBlob;
+  _capBlob = null; // éviter le double clic
+  document.getElementById('cap-modal').classList.remove('open');
 
   try {
-    modal.classList.add('open');
-    status.textContent = 'Cliquez sur un onglet dans la liste, puis sur « Partager »...';
-    preview.style.display = 'none';
-    confirmBtn.style.display = 'none';
-
-    const stream = await navigator.mediaDevices.getDisplayMedia({
-      video: {
-        cursor: 'never'
-      },
-      audio: false
+    // Convertir le Blob en dataURL directement (plus fiable que FileReader sur un Blob)
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error('Impossible de lire la capture'));
+      reader.readAsDataURL(blobToUse);
     });
 
+    const b64 = dataUrl.split(',')[1];
+    _ocrImages.push({ b64, mime: 'image/png', dataUrl });
+    renderGallery();
+    toast('Capture ajoutée à la galerie ✓', 'success');
+  } catch (err) {
+    console.error('Erreur confirmCapture :', err);
+    toast('Erreur lors de l\'ajout : ' + err.message, 'error');
+  }
+};
+  
     const video = document.createElement('video');
     video.srcObject = stream;
     video.muted = true;
