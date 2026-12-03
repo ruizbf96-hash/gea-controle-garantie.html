@@ -1141,6 +1141,13 @@ function renderGallery(){
 window.removeCapture=function(i){_ocrImages.splice(i,1);renderGallery();};
 window.clearCaptures=function(){_ocrImages=[];renderGallery();document.getElementById('ocr-status').textContent='';};
 
+// Extrait le texte de la réponse Claude (les blocs "thinking" précèdent le texte)
+function claudeText(data,silent){
+  if(data.stop_reason==='refusal'&&!silent)throw new Error('Requête refusée par le modèle');
+  const txt=(data.content||[]).filter(b=>b.type==='text').map(b=>b.text).join('').trim();
+  if(!txt&&!silent)throw new Error(data.stop_reason==='max_tokens'?'Réponse tronquée (max_tokens)':'Réponse vide');
+  return txt;
+}
 // ── ANALYSE DE TOUTES LES CAPTURES ENSEMBLE ──
 window.analyzeAllCaptures=async function(){
   if(!_ocrImages.length){toast('Ajoutez au moins une capture','error');return;}
@@ -1183,11 +1190,11 @@ Ces ${_ocrImages.length} images sont les PARTIES SUCCESSIVES d'un MÊME écran d
     const res=await fetch('https://api.anthropic.com/v1/messages',{
       method:'POST',
       headers:{'Content-Type':'application/json','x-api-key':apiKey,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
-      body:JSON.stringify({model:'claude-sonnet-5-5',max_tokens:4000,messages:[{role:'user',content}]})
+      body:JSON.stringify({model:'claude-sonnet-5-5',max_tokens:16000,messages:[{role:'user',content}]})
     });
     const data=await res.json();
     if(data.error)throw new Error(data.error.message);
-    let txt=data.content[0].text.trim().replace(/```json|```/g,'').trim();
+    let txt=claudeText(data).replace(/```json|```/g,'').trim();
     const m=txt.match(/\{[\s\S]*\}/);
     if(!m)throw new Error('Pas de JSON');
     _ocrData=JSON.parse(m[0]);
@@ -1204,7 +1211,7 @@ Ces ${_ocrImages.length} images sont les PARTIES SUCCESSIVES d'un MÊME écran d
         const vinCheck=await fetch('https://api.anthropic.com/v1/messages',{
           method:'POST',
           headers:{'Content-Type':'application/json','x-api-key':apiKey,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
-          body:JSON.stringify({model:'claude-sonnet-5-5',max_tokens:300,messages:[{role:'user',content:[
+          body:JSON.stringify({model:'claude-sonnet-5-5',max_tokens:4000,output_config:{effort:'low'},messages:[{role:'user',content:[
             {type:'image',source:{type:'base64',media_type:'image/png',data:vinCropB64}},
             {type:'text',text:`TÂCHE : lire le numéro de châssis (VIN) dans cette image zoomée (17 caractères après "Châssis" ou "VIN").
 Lis CHAQUE caractère un par un. Format exact (17 lignes) :
@@ -1218,7 +1225,7 @@ Rien d'autre que les 17 lignes.`}
         });
         const vinData=await vinCheck.json();
         if(!vinData.error){
-          const vtxt=(vinData.content[0].text||'');
+          const vtxt=claudeText(vinData,true);
           const chars={};
           vtxt.split('\n').forEach(line=>{const mm=line.trim().match(/^(\d{1,2})\s*[:=\-–]\s*([A-Z0-9])/i);if(mm)chars[parseInt(mm[1])]=mm[2].toUpperCase();});
           let vin2='';for(let i=1;i<=17;i++)vin2+=(chars[i]||'?');
