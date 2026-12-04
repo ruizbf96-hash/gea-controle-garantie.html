@@ -226,7 +226,6 @@ tbody td.mono{font-family:'IBM Plex Mono',monospace;font-size:11px;}
       <span id="queue-badge" onclick="" style="display:none;cursor:pointer;font-size:11px;color:#a07000;background:#f5ecd0;padding:4px 10px;border-radius:20px;" title="Cliquer pour synchroniser maintenant"></span>
       <span id="draft-indicator" style="font-size:11px;color:var(--accent);opacity:0;transition:opacity .3s;">✓ Brouillon sauvegardé</span>
       <span id="daily-count" style="font-size:11px;color:var(--text3);padding:4px 10px;background:var(--bg3);border-radius:20px;">—</span>
-      <span id="api-status" onclick="configureApiKey()" style="font-size:10px;cursor:pointer;padding:4px 8px;border-radius:12px;" title="Cliquer pour configurer la clé API"></span>
       <div class="user-badge"><div class="user-dot"></div><span id="current-user-name">—</span></div>
       <button class="logout-btn" onclick="logout()">Déconnexion</button>
     </div>
@@ -237,26 +236,25 @@ tbody td.mono{font-family:'IBM Plex Mono',monospace;font-size:11px;}
 
     <!-- Étapes -->
     <div class="steps">
-      <div class="step active" id="step1-ind"><div class="step-num">1</div>Extraction OCR</div>
+      <div class="step active" id="step1-ind"><div class="step-num">1</div>Lecture capture</div>
       <div class="step" id="step2-ind"><div class="step-num">2</div>Formulaire</div>
       <div class="step" id="step3-ind"><div class="step-num">3</div>Enregistrer & PDF</div>
     </div>
 
     <!-- ÉTAPE 1 : OCR -->
     <div id="step1" class="panel">
-      <div class="panel-head"><h2>Étape 1 — Extraction OCR</h2><span id="source-badge" style="font-size:11px;color:var(--text3);">DCSnet Neo</span></div>
+      <div class="panel-head"><h2>Étape 1 — Lecture de la capture</h2><span id="source-badge" style="font-size:11px;color:var(--text3);">DCSnet Neo</span></div>
       <div class="panel-body">
         <div style="display:flex;gap:8px;margin-bottom:14px;align-items:center;">
           <span style="font-size:11px;color:var(--text3);">Source :</span>
           <button onclick="setSource('dcsnet')" id="src-dcs" class="btn" style="border-color:var(--accent);color:var(--accent);">DCSnet Neo</button>
           <button onclick="setSource('saga')" id="src-saga" class="btn">SAGA/2</button>
-          <button onclick="setSource('or')" id="src-or" class="btn">Ordre de réparation</button>
           <button onclick="startCapture()" class="btn" style="margin-left:auto;background:#1e1535;color:#a78bfa;border-color:#a78bfa50;">📸 Capturer la fenêtre</button>
         </div>
         <div class="ocr-zone" id="ocr-zone">
           <input type="file" id="ocr-file" accept="image/*" multiple onchange="handleOcrFiles(this.files)">
           <div class="ocr-icon">📸</div>
-          <p><strong>📸 Capturer la fenêtre</strong> (sélecteur), <strong>Cliquer</strong>, glisser ou <strong>Ctrl+V</strong><br>Sélectionne la fenêtre DCSnet ou SAGA<br><span style="font-size:11px;color:var(--accent);">Astuce : ajoute plusieurs captures si l'OR est long (interventions/pièces sur plusieurs écrans)</span></p>
+          <p><strong>📸 Capturer la fenêtre</strong> (sélecteur), <strong>Cliquer</strong>, glisser ou <strong>Ctrl+V</strong><br>Sélectionne la fenêtre DCSnet ou SAGA<br><span style="font-size:11px;color:var(--text3);">🔒 Lecture gratuite dans le navigateur : rien n'est envoyé sur Internet</span><br><span style="font-size:11px;color:var(--accent);">Astuce : ajoute plusieurs captures si l'OR est long (interventions/pièces sur plusieurs écrans)</span></p>
         </div>
         <!-- Galerie des captures ajoutées -->
         <div id="ocr-gallery" style="display:none;flex-wrap:wrap;gap:8px;margin-top:12px;"></div>
@@ -271,7 +269,7 @@ tbody td.mono{font-family:'IBM Plex Mono',monospace;font-size:11px;}
           ✓ Créer le formulaire →
         </button>
         <div style="text-align:center;margin-top:14px;padding-top:14px;border-top:1px solid var(--border);">
-          <span style="font-size:12px;color:var(--text3);">L'OCR ne fonctionne pas ?</span><br>
+          <span style="font-size:12px;color:var(--text3);">La lecture ne fonctionne pas, ou ordre de réparation papier ?</span><br>
           <button class="btn" onclick="manualForm()" style="margin-top:8px;display:inline-flex;">✎ Saisir manuellement le dossier</button>
         </div>
       </div>
@@ -665,20 +663,12 @@ onValue(ref(db,'controle_garantie'), snap => {
     if(typeof window.renderList==='function') window.renderList();
   },50);
 },{onlyOnce:false});
-// Clé API partagée (configurée par Omar, lue par tous)
-onValue(ref(db,'config/anthropic_key'), snap => {
-  window._sharedApiKey=snap.val()||'';
-  if(typeof window.updateApiStatus==='function') window.updateApiStatus();
-},{onlyOnce:false});
 </script>
 
 <!-- ══ SCRIPT ══ -->
 <script>
 window._dossiers={};
 let _currentUser=null;
-window._sharedApiKey=''; // clé partagée depuis Firebase
-// Priorité : clé hardcodée → clé partagée Firebase → localStorage local
-function getApiKey(){return (window._sharedApiKey||'')||localStorage.getItem('gea_anthropic_key')||'';}
 let _selectedUser=null;
 let _selectedPin=null;
 let _ocrData={};
@@ -773,7 +763,6 @@ function doLogin(user){
   // Charger un éventuel brouillon
   setTimeout(checkDraft,300);
   updateConnDot();
-  updateApiStatus();
   updateQueueBadge();
   setTimeout(syncQueue,2000); // tenter de synchroniser la file au démarrage
 }
@@ -919,130 +908,6 @@ window.confirmCapture=function(){
   }
 };
 
-// ── CONSENSUS VIN : compare 2 lectures + validation structurelle VW Group ──
-function vinConsensus(vin1,vin2){
-  if(vin1.length!==17||vin2.length!==17) return vin2.length===17?vin2:vin1;
-
-  const VALID_WMI=['WVW','WV1','WV2','WV3','WAU','WAG','TMB','VSS','TRU','3VW','AAV','WUA'];
-  const YEAR_CODES='ABCDEFGHJKLMNPRSTVWXY123456789';
-  const FORBIDDEN='OIQ';
-  const FIX={'O':'0','I':'1','Q':'9'};
-  // Ressemblance lettre → chiffre (pour corriger les positions qui doivent être des chiffres)
-  const LETTER_TO_DIGIT={'O':'0','I':'1','L':'1','Z':'2','S':'5','G':'6','T':'7','B':'8','Q':'9'};
-
-  let result='';
-  for(let i=0;i<17;i++){
-    let c1=vin1[i], c2=vin2[i];
-    if(FORBIDDEN.includes(c1)) c1=FIX[c1];
-    if(FORBIDDEN.includes(c2)) c2=FIX[c2];
-
-    if(c1===c2){
-      result+=c1;
-    } else {
-      let best=c2; // par défaut préférer la lecture zoomée
-
-      // Position 1-3 (WMI) : vérifier préfixe valide
-      if(i===2){
-        const wmi1=(result+c1).slice(0,3), wmi2=(result+c2).slice(0,3);
-        const ok1=VALID_WMI.includes(wmi1), ok2=VALID_WMI.includes(wmi2);
-        if(ok2&&!ok1) best=c2;
-        else if(ok1&&!ok2) best=c1;
-      }
-
-      // Position 10 (code année)
-      if(i===9){
-        const ok1=YEAR_CODES.includes(c1), ok2=YEAR_CODES.includes(c2);
-        if(ok2&&!ok1) best=c2;
-        else if(ok1&&!ok2) best=c1;
-      }
-
-      // Positions 12-17 (numéro séquentiel) : toujours des chiffres
-      if(i>=11){
-        const d1=/\d/.test(c1), d2=/\d/.test(c2);
-        if(d2&&!d1) best=c2;
-        else if(d1&&!d2) best=c1;
-      }
-
-      result+=best;
-      console.log(`  VIN pos ${i+1}: "${c1}" vs "${c2}" → "${best}"`);
-    }
-  }
-
-  // ── POST-TRAITEMENT VW GROUP (si le WMI est reconnu) ──
-  const wmi=result.slice(0,3);
-  const isVWGroup=VALID_WMI.includes(wmi);
-  if(isVWGroup){
-    let chars=result.split('');
-
-    // Positions 4-5-6 = "ZZZ" uniquement pour WMI allemands (W...) = VW, Audi
-    // Skoda (TMB), SEAT (VSS), VW Mexique (3VW) n'ont PAS cette règle
-    if(wmi.startsWith('W')){
-      for(let p=3;p<=5;p++){
-        if(chars[p]!=='Z'){
-          console.log(`  VIN pos ${p+1}: "${chars[p]}" forcé à "Z" (EU filler WMI=${wmi})`);
-          chars[p]='Z';
-        }
-      }
-    }
-
-    // Positions 12-17 = TOUJOURS des chiffres (numéro séquentiel de production)
-    for(let p=11;p<=16;p++){
-      if(/[A-Z]/.test(chars[p])){
-        const digit=LETTER_TO_DIGIT[chars[p]]||chars[p];
-        if(digit!==chars[p]){
-          console.log(`  VIN pos ${p+1}: "${chars[p]}" → "${digit}" (séquentiel = chiffres)`);
-          chars[p]=digit;
-        }
-      }
-    }
-
-    // Caractères interdits restants
-    for(let p=0;p<17;p++){
-      if(FORBIDDEN.includes(chars[p])){
-        const fix=FIX[chars[p]];
-        console.log(`  VIN pos ${p+1}: "${chars[p]}" → "${fix}" (interdit dans VIN)`);
-        chars[p]=fix;
-      }
-    }
-
-    result=chars.join('');
-  }
-
-  return result;
-}
-
-// ── CROP + ZOOM AUTOMATIQUE ZONE VIN ──
-// Sur DCSnet : bandeau turquoise + ligne véhicule = entre 5% et 28% de la hauteur
-// Sur OR papier : en-tête + ligne véhicule = entre 10% et 35%
-// On prend large : 5%-35%, zoom ×4 en PNG lossless
-function cropAndZoomVIN(b64,mime){
-  return new Promise(resolve=>{
-    const img=new Image();
-    img.onload=()=>{
-      const topPct=0.05, bottomPct=0.35, zoom=4;
-      const cropY=Math.round(img.height*topPct);
-      const cropH=Math.round(img.height*(bottomPct-topPct));
-      const cv=document.createElement('canvas');
-      cv.width=Math.round(img.width*zoom);
-      cv.height=Math.round(cropH*zoom);
-      const ctx=cv.getContext('2d');
-      ctx.fillStyle='#ffffff';
-      ctx.fillRect(0,0,cv.width,cv.height);
-      // Lissage haute qualité pour l'agrandissement du texte
-      ctx.imageSmoothingEnabled=true;
-      ctx.imageSmoothingQuality='high';
-      ctx.drawImage(img,0,cropY,img.width,cropH,0,0,cv.width,cv.height);
-      // Si l'image résultante est trop grosse (>5Mo), réduire légèrement
-      let result=cv.toDataURL('image/png').split(',')[1];
-      if(result.length*0.75>5*1024*1024){
-        result=cv.toDataURL('image/jpeg',0.95).split(',')[1];
-      }
-      resolve(result);
-    };
-    img.src='data:'+mime+';base64,'+b64;
-  });
-}
-
 function compressImage(file,maxW=2000,minW=1200){
   return new Promise(resolve=>{
     const r=new FileReader();
@@ -1098,27 +963,6 @@ window.handleOcrFiles=async function(files){
 };
 
 // Compat : ancien appel single-file (drag/paste)
-// Réduire une image pour le mode multi-capture (tenir sous la limite API)
-function reduceForMulti(b64,mime){
-  return new Promise(resolve=>{
-    const img=new Image();
-    img.onload=()=>{
-      const maxW=1500;
-      const scale=Math.min(1,maxW/img.width);
-      const cv=document.createElement('canvas');
-      cv.width=Math.round(img.width*scale);
-      cv.height=Math.round(img.height*scale);
-      const ctx=cv.getContext('2d');
-      ctx.fillStyle='#ffffff';ctx.fillRect(0,0,cv.width,cv.height);
-      ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
-      ctx.drawImage(img,0,0,cv.width,cv.height);
-      // JPEG qualité 0.88 pour réduire le poids (texte reste lisible)
-      resolve({b64:cv.toDataURL('image/jpeg',0.88).split(',')[1],mime:'image/jpeg'});
-    };
-    img.src='data:'+mime+';base64,'+b64;
-  });
-}
-
 window.handleOcrFile=function(file){if(file)handleOcrFiles([file]);};
 
 function renderGallery(){
@@ -1141,210 +985,213 @@ function renderGallery(){
 window.removeCapture=function(i){_ocrImages.splice(i,1);renderGallery();};
 window.clearCaptures=function(){_ocrImages=[];renderGallery();document.getElementById('ocr-status').textContent='';};
 
-// Extrait le texte de la réponse Claude (les blocs "thinking" précèdent le texte)
-function claudeText(data,silent){
-  if(data.stop_reason==='refusal'&&!silent)throw new Error('Requête refusée par le modèle');
-  const txt=(data.content||[]).filter(b=>b.type==='text').map(b=>b.text).join('').trim();
-  if(!txt&&!silent)throw new Error(data.stop_reason==='max_tokens'?'Réponse tronquée (max_tokens)':'Réponse vide');
-  return txt;
+// ═══════════════════════════════════════════════════════════════════
+// LECTURE GRATUITE DES CAPTURES (DCSnet Neo et SAGA/2)
+//  • Lue DANS LE NAVIGATEUR avec Tesseract.js : aucune image n'est envoyée,
+//    pas de clé API, pas de coût.
+//  • L'outil (~10 Mo) est téléchargé la 1re fois depuis cdn.jsdelivr.net,
+//    puis gardé en cache par le navigateur.
+//  • La fenêtre de vérification permet de corriger avant de créer le dossier.
+// ═══════════════════════════════════════════════════════════════════
+const OCR_CDN={
+  script:'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js',
+  worker:'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js',
+  core:'https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.1',
+  lang:'https://cdn.jsdelivr.net/npm/@tesseract.js-data/fra@1.0.0/4.0.0_best_int'
+};
+// Débuts de châssis des marques du groupe (pour choisir le bon VIN)
+const OCR_WMI=['WVW','WV1','WV2','WV3','WVG','WAU','WA1','WUA','TMB','TMP','VSS','VSE','TRU','3VW','1VW','LSV','WVY','W1V','WP0','WP1'];
+let _ocrWorker=null,_ocrChargement=null,_ocrProgress=null;
+
+function ocrChargerTesseract(){
+  if(_ocrWorker)return Promise.resolve(_ocrWorker);
+  if(_ocrChargement)return _ocrChargement;
+  _ocrChargement=new Promise((ok,ko)=>{
+    if(window.Tesseract)return ok();
+    const s=document.createElement('script');
+    s.src=OCR_CDN.script;s.onload=()=>ok();s.onerror=()=>ko(new Error('reseau'));
+    document.head.appendChild(s);
+  }).then(()=>Tesseract.createWorker('fra',1,{
+    workerPath:OCR_CDN.worker,corePath:OCR_CDN.core,langPath:OCR_CDN.lang,
+    logger:m=>{if(_ocrProgress&&m&&typeof m.progress==='number')_ocrProgress(m.status,m.progress);}
+  })).then(w=>w.setParameters({tessedit_pageseg_mode:'6',preserve_interword_spaces:'1'}).then(()=>{_ocrWorker=w;return w;}))
+  .catch(e=>{_ocrChargement=null;throw e;});
+  return _ocrChargement;
 }
+
+// Image agrandie ×2, niveaux de gris, contraste (le bandeau turquoise devient clair, le texte reste noir)
+function ocrPreparer(src){
+  return new Promise((ok,ko)=>{
+    const img=new Image();
+    img.onload=()=>{
+      const f=img.width<2200?2:1;
+      const c=document.createElement('canvas');
+      c.width=img.width*f;c.height=img.height*f;
+      const x=c.getContext('2d');
+      x.imageSmoothingQuality='high';
+      x.drawImage(img,0,0,c.width,c.height);
+      const d=x.getImageData(0,0,c.width,c.height),p=d.data;
+      for(let i=0;i<p.length;i+=4){
+        let g=Math.max(p[i],p[i+1],p[i+2]);
+        g=g>150?255:g<60?0:(g-60)*255/90;
+        p[i]=p[i+1]=p[i+2]=g;
+      }
+      x.putImageData(d,0,0);
+      ok(c);
+    };
+    img.onerror=()=>ko(new Error('image'));
+    img.src=src;
+  });
+}
+
+// Meilleur VIN du texte : 17 caractères, sans O/I/Q, début connu du groupe en priorité
+function ocrVIN(texte){
+  const cands=[];
+  const brut=texte.toUpperCase().replace(/[^A-Z0-9\n ]/g,' ');
+  brut.split('\n').forEach(l=>{
+    [l,l.replace(/ /g,'')].forEach(s=>{const re=/[A-Z0-9]{17}/g;let m;while((m=re.exec(s)))cands.push(m[0]);});
+  });
+  const vus={},res=[];
+  cands.forEach(c=>{
+    const v=c.replace(/O/g,'0').replace(/I/g,'1').replace(/Q/g,'0');
+    if(vus[v]||!/\d/.test(v)||!/[A-Z]/.test(v))return;vus[v]=1;
+    const s=(OCR_WMI.includes(v.slice(0,3))?10:0)+(/ZZZ/.test(v.slice(3,6))?3:0)+(/^\d{6}$/.test(v.slice(11))?2:0);
+    res.push({v,s});
+  });
+  res.sort((a,b)=>b.s-a.s);
+  return res.length?res[0].v:'';
+}
+const ocrNombre=s=>{const n=parseFloat(String(s).replace(/\s/g,'').replace(',','.'));return isNaN(n)?null:n;};
+const ocrLignes=t=>t.split('\n').map(l=>l.replace(/\s+/g,' ').trim()).filter(Boolean);
+
+// ── Écran OR de DCSnet Neo ──
+function ocrAnalyserDCS(texte,texteVIN){
+  const t=String(texte||'').replace(/\r/g,''),plat=t.replace(/\s+/g,' ');
+  const r={code_site:null,nor:null,ccs:null,vin:null,modele:null,kilometrage:null,interventions:[]};
+  let m=plat.match(/\b(GIDA[A-Z]{3,8})\b/)||plat.match(/\b([A-Z]{6,14})\s+N\s*[°º"o0*]?\s*[O0]\s*R\b/);
+  if(m)r.code_site=m[1];
+  m=plat.match(/N\s*[°º"o0*]?\s*[O0]\s*R\s*[:|.]?\s*(\d{5,7})/i);
+  if(m)r.nor=m[1].slice(-6);
+  m=plat.match(/CCS\s*[|:]?\s*\d{0,3}\s+([A-Za-zÀ-ÿ'’\-]+(?:\s+[A-Za-zÀ-ÿ'’\-]+){0,4}?)\s+[EÉ]QU[I1l]PE/i);
+  if(m)r.ccs=m[1].replace(/\s+/g,' ').trim().toUpperCase();
+  r.vin=ocrVIN((texteVIN||'')+'\n'+t)||null;
+  // « DATE LIV  KILOM » : la date est celle de livraison (pas reprise), le nombre qui suit = km
+  m=plat.match(/\d{2}[\/.]\d{2}[\/.]\d{4}\s+(\d{1,3}(?:[ .]\d{3})+|\d{1,7})\b/);
+  if(m)r.kilometrage=m[1].replace(/[ .]/g,'');
+  m=plat.match(/\b((?:SKODA|ŠKODA|VW|VOLKSWAGEN|AUDI|SEAT|CUPRA)\b[^|]{2,40}?)\s+\d{2}[\/.]\d{2}[\/.]\d{4}/i);
+  if(m)r.modele=m[1].trim();
+
+  // Interventions (A, B, C…) et lignes du tableau : Référence | Désignation | Qté | PU | Remise | TVA | Montant
+  const reLigne=/^(N ?\d{6,9}|[0-9A-Z]{8,14}|[0-9A-Z]{3} [0-9A-Z]{3} [0-9A-Z]{3}(?: [A-Z]{1,3})?)\s+\S.*?\d+[.,]\d{2}\s*\S{0,3}$/i;
+  const reInterv=/^([A-J])\s*[-.):|]?\s+([A-Za-zÀ-ÿ].{2,}?)(?:\s+9\d{3,4}\s?[A-Z]{0,2})?$/;
+  let cur=null;
+  ocrLignes(t).forEach(l=>{
+    const p=l.match(reLigne);
+    if(p){
+      const ref=p[1].replace(/\s/g,'').toUpperCase();
+      // dernier nombre à 2 décimales de la ligne = colonne Montant
+      const tous=l.match(/(?<![\d.,])\d+[.,]\d{2}(?![\d.,])/g)||[];
+      const montant=ocrNombre(tous[tous.length-1]);
+      if(!cur){cur={plainte:'',lignes:[]};r.interventions.push(cur);}
+      cur.lignes.push({ref,montant});
+      return;
+    }
+    const iv=l.match(reInterv);
+    if(iv&&!/^(VIN|CCS|N\s?°?\s?OR|NOM|PRENOM|ADRESSE)/i.test(iv[2])){
+      cur={plainte:iv[2].trim(),lignes:[]};r.interventions.push(cur);
+    }
+  });
+  // Plainte client « LE CLIENT … » si aucune intervention n'a de libellé
+  if(!r.interventions.some(i=>i.plainte)){
+    const ls=ocrLignes(t),d=ls.findIndex(l=>/\bLE CLIENT\b|\bCLIENT SIGNALE\b/i.test(l));
+    if(d>=0){
+      const bloc=[];
+      for(let i=d;i<ls.length&&bloc.length<4;i++){
+        if(i>d&&(/^\*+$/.test(ls[i].replace(/\s/g,''))||reLigne.test(ls[i])))break;
+        bloc.push(ls[i].replace(/^.*?(LE CLIENT)/i,'$1'));
+      }
+      const pl=bloc.join(' ').replace(/\s*\*+\s*$/,'').trim();
+      if(r.interventions.length)r.interventions[0].plainte=pl;else r.interventions.push({plainte:pl,lignes:[]});
+    }
+  }
+  return r;
+}
+
+// ── Liste des demandes SAGA/2 ──
+// Colonnes : Fabricant | VIN | N Demande | N TPI | Date réception | Date réparation | Date soumission | Justifié | Valeur demande | …
+function ocrAnalyserSAGA(texte,texteVIN){
+  const t=String(texte||'').replace(/\r/g,'');
+  const r={nor:null,vin:null,date_reception:null,date_reparation:null,date_soumission:null,valeur_demande:null,partenaire:null,interventions:[]};
+  const vin=ocrVIN((texteVIN||'')+'\n'+t);r.vin=vin||null;
+  let m=t.match(/Partenaire\s*[:|]?\s*([0-9]{5}[^|\n]{0,30})/i);
+  if(m)r.partenaire=m[1].trim();
+  // Ligne de la demande : celle qui contient le VIN (sinon la 1re ligne avec des dates)
+  const ls=ocrLignes(t);
+  let ligne='';
+  if(vin){const v8=vin.slice(-8);ligne=ls.find(l=>l.toUpperCase().replace(/[\s|]/g,'').replace(/O/g,'0').includes(v8))||'';}
+  if(!ligne)ligne=ls.find(l=>/\d{2}[\/.]\d{2}[\/.]\d{4}/.test(l))||'';
+  if(ligne){
+    let apres=ligne;
+    if(vin){const i=ligne.toUpperCase().replace(/O/g,'0').indexOf(vin.slice(-6));if(i>=0)apres=ligne.slice(i+6);}
+    m=apres.match(/\b(\d{5,8})\b/);if(m)r.nor=m[1];
+    const dates=ligne.match(/\d{2}[\/.]\d{2}[\/.]\d{4}/g)||[];
+    [r.date_reception,r.date_reparation,r.date_soumission]=[dates[0]||null,dates[1]||null,dates[2]||null];
+    const mts=ligne.match(/(?<![\d.,])\d+[.,]\d{2}(?![\d.,])/g);
+    if(mts)r.valeur_demande=ocrNombre(mts[0]);
+  }
+  return r;
+}
+
 // ── ANALYSE DE TOUTES LES CAPTURES ENSEMBLE ──
 window.analyzeAllCaptures=async function(){
   if(!_ocrImages.length){toast('Ajoutez au moins une capture','error');return;}
-  const apiKey=getApiKey();
-  if(!apiKey){toast(_currentUser==='Omar'?'Configurez la clé API (badge ⚠ en haut)':'Clé API non configurée — demandez à Omar','error');return;}
-
   const status=document.getElementById('ocr-status');
   status.className='ocr-status loading';
-  status.innerHTML='<div class="spinner"></div> Analyse de '+_ocrImages.length+' capture(s)...';
-
+  const etat=txt=>{status.innerHTML='<div class="spinner"></div> '+txt;};
+  const noms={'loading tesseract core':'Chargement de l\'outil de lecture','loading language traineddata':'Chargement du français','recognizing text':'Lecture'};
+  etat('Préparation de l\'outil de lecture…');
   try{
-    const basePrompt=_currentSource==='dcsnet'?PROMPT_DCS:(_currentSource==='or'?PROMPT_OR:PROMPT_SAGA);
-    const multi=_ocrImages.length>1;
-    // Instruction multi-images
-    const multiNote=multi?`\n\n⚠ TRÈS IMPORTANT — LECTURE DE ${_ocrImages.length} IMAGES :
-Ces ${_ocrImages.length} images sont les PARTIES SUCCESSIVES d'un MÊME écran défilé (scroll vertical), dans l'ordre (image 1 = haut, image ${_ocrImages.length} = bas).
-- TU DOIS examiner et lire TOUTES les ${_ocrImages.length} images, pas seulement la première.
-- L'en-tête (site, N°OR, VIN, CCS, modèle) n'apparaît que sur l'image 1 — extrais-le de là.
-- Les lignes de pièces (Référence, Désignation, Montant) continuent à travers les images 2, 3... Lis-les TOUTES.
-- RASSEMBLE les lignes d'une même intervention (même lettre A/B/C) même réparties sur plusieurs images.
-- Si une intervention déborde d'une image à la suivante, fusionne-la en UNE seule intervention.
-- Additionne les montants de TOUTES les pièces lues sur TOUTES les images.\n`:'';
-
-    status.innerHTML='<div class="spinner"></div> Préparation des '+_ocrImages.length+' image(s)...';
-    // Recompresser pour tenir sous la limite API quand plusieurs images
-    const content=[];
+    _ocrProgress=(st,p)=>{if(noms[st]&&!_ocrWorker)etat(noms[st]+'… '+Math.round(p*100)+' %');};
+    const w=await ocrChargerTesseract();
+    const textes=[];let texteVIN='';
     for(let i=0;i<_ocrImages.length;i++){
-      let {b64,mime}=_ocrImages[i];
-      // En multi, réduire chaque image pour éviter de dépasser la limite API
-      if(multi){
-        const reduced=await reduceForMulti(b64,mime);
-        b64=reduced.b64;mime=reduced.mime;
+      etat('Lecture de la capture '+(i+1)+' / '+_ocrImages.length+'…');
+      const c=await ocrPreparer(_ocrImages[i].dataUrl);
+      const res=await w.recognize(c);
+      textes.push(res.data.text);
+      if(i===0){
+        // 2e lecture du châssis : uniquement les caractères possibles d'un VIN (pas de O, I, Q)
+        etat('Vérification du châssis…');
+        await w.setParameters({tessedit_pageseg_mode:'11',tessedit_char_whitelist:'ABCDEFGHJKLMNPRSTUVWXYZ0123456789 '});
+        try{texteVIN=(await w.recognize(c)).data.text;}
+        finally{await w.setParameters({tessedit_pageseg_mode:'6',tessedit_char_whitelist:''});}
       }
-      if(multi){content.push({type:'text',text:`--- IMAGE ${i+1} sur ${_ocrImages.length} ---`});}
-      content.push({type:'image',source:{type:'base64',media_type:mime,data:b64}});
     }
-    content.push({type:'text',text:basePrompt+multiNote});
-
-    status.innerHTML='<div class="spinner"></div> Analyse de '+_ocrImages.length+' capture(s)...';
-    const res=await fetch('https://api.anthropic.com/v1/messages',{
-      method:'POST',
-      headers:{'Content-Type':'application/json','x-api-key':apiKey,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
-      body:JSON.stringify({model:'claude-sonnet-5-5',max_tokens:16000,messages:[{role:'user',content}]})
-    });
-    const data=await res.json();
-    if(data.error)throw new Error(data.error.message);
-    let txt=claudeText(data).replace(/```json|```/g,'').trim();
-    const m=txt.match(/\{[\s\S]*\}/);
-    if(!m)throw new Error('Pas de JSON');
-    _ocrData=JSON.parse(m[0]);
+    const texte=textes.join('\n');
+    window._lastOcrText=texte;
+    _ocrData=_currentSource==='saga'?ocrAnalyserSAGA(texte,texteVIN):ocrAnalyserDCS(texte,texteVIN);
     normalizeInterventions(_ocrData);
+    console.log('Texte lu :\n'+texte);
 
-    // Vérification VIN sur la 1re image (en-tête)
-    const first=_ocrImages[0];
-    window._lastOcrB64=first.b64; window._lastOcrMime=first.mime;
-    if(_ocrData.vin&&_ocrData.vin.length>=10){
-      status.innerHTML='<div class="spinner"></div> Vérification du VIN (zoom ×4)...';
-      try{
-        const vinCropB64=await cropAndZoomVIN(first.b64,first.mime);
-        const vin1=_ocrData.vin.toUpperCase();
-        const vinCheck=await fetch('https://api.anthropic.com/v1/messages',{
-          method:'POST',
-          headers:{'Content-Type':'application/json','x-api-key':apiKey,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
-          body:JSON.stringify({model:'claude-sonnet-5-5',max_tokens:4000,output_config:{effort:'low'},messages:[{role:'user',content:[
-            {type:'image',source:{type:'base64',media_type:'image/png',data:vinCropB64}},
-            {type:'text',text:`TÂCHE : lire le numéro de châssis (VIN) dans cette image zoomée (17 caractères après "Châssis" ou "VIN").
-Lis CHAQUE caractère un par un. Format exact (17 lignes) :
-1:X
-2:X
-...
-17:X
-RÈGLES : un VIN ne contient JAMAIS O, I, Q (→ 0, 1, 9). Attention 8↔B, 5↔S, 2↔Z, D↔0, W↔VV. Préfixes : WVW,WV1,WV2,WAU,TMB,VSS,TRU,3VW.
-Rien d'autre que les 17 lignes.`}
-          ]}]})
-        });
-        const vinData=await vinCheck.json();
-        if(!vinData.error){
-          const vtxt=claudeText(vinData,true);
-          const chars={};
-          vtxt.split('\n').forEach(line=>{const mm=line.trim().match(/^(\d{1,2})\s*[:=\-–]\s*([A-Z0-9])/i);if(mm)chars[parseInt(mm[1])]=mm[2].toUpperCase();});
-          let vin2='';for(let i=1;i<=17;i++)vin2+=(chars[i]||'?');
-          if(vin2.length===17&&!vin2.includes('?')){
-            const final=vinConsensus(vin1,vin2);
-            if(final!==vin1){_ocrData.vin_original=vin1;_ocrData.vin_read2=vin2;_ocrData.vin=final;}
-          }
-        }
-      }catch(e){console.warn('VIN check:',e);}
+    if(!_ocrData.nor&&!_ocrData.vin&&!_ocrData.ccs){
+      status.className='ocr-status error';
+      status.textContent='Aucun champ reconnu. Vérifiez que la capture montre bien l\'écran '+(_currentSource==='saga'?'SAGA/2':'de l\'OR DCSnet (N°OR, VIN)')+', en taille normale — ou saisissez le dossier manuellement.';
+      return;
     }
-
     const nbInterv=Array.isArray(_ocrData.interventions)?_ocrData.interventions.length:0;
     status.className='ocr-status success';
-    const vinMsg=_ocrData.vin_original?' · VIN corrigé ✓':'';
-    status.textContent=`✓ Extraction réussie — ${nbInterv} intervention(s)${vinMsg}`;
+    status.textContent='✓ Lecture terminée'+(nbInterv?' — '+nbInterv+' intervention(s)':'')+' · vérifiez les champs à l\'étape suivante';
     document.getElementById('btn-create').style.display='block';
-    toast('Extraction réussie ('+_ocrImages.length+' capture(s))','success');
+    toast('Lecture réussie ('+_ocrImages.length+' capture(s))','success');
   }catch(err){
     status.className='ocr-status error';
-    status.textContent='Erreur : '+err.message;
-    toast('Erreur OCR','error');
+    status.textContent=err&&err.message==='reseau'
+      ?'⚠ Impossible de charger l\'outil de lecture (réseau de l\'entreprise ?). Saisissez le dossier manuellement.'
+      :'Erreur de lecture : '+(err&&err.message||err);
+    toast('Erreur de lecture','error');
     console.error(err);
-  }
+  }finally{_ocrProgress=null;}
 };
-
-const PROMPT_DCS=`Analyse cette capture DCSnet Neo (logiciel DMS CDK, concessions Grand Est Automobiles).
-
-ZONES DE L'ÉCRAN :
-
-1. COIN HAUT-GAUCHE du bandeau turquoise : un CODE COMPTE en majuscules collées (ex: "GIDAAUDHOE", "GIDAVWBIS", "GIDAAUDOBE", "GIDASEAHOE", "GIDASKOHOE", "GIDAVWILL", "GIDAVWOBE")
-   - code_site = ce code exact (ex: "GIDAAUDOBE")
-
-2. BANDEAU TURQUOISE — il contient plusieurs champs étiquetés dans l'ordre :
-   [NOM_COMPTE]  N°OR [chiffres]  CCS [num] [NOM_CONSEILLER]  EQUIPE [code]  CAISSE [n]  ORV [marque-libellé]
-   - nor = CHIFFRES après l'étiquette "N°OR" (ex: 616110). JAMAIS le code imputation "90010 G".
-   - ccs = le NOM qui suit l'étiquette "CCS" et son numéro (ex: "CCS 09 FLORENT BATT" → "FLORENT BATT").
-     ⚠ Le champ CCS est entre "N°OR" et "EQUIPE". NE PAS confondre avec :
-       · le champ "EQUIPE" (ex: "ME") qui est un code court à droite du CCS → IGNORER
-       · le nom du client (bloc NOM/PRENOM plus bas) → IGNORER
-     Le CCS est toujours un NOM + PRÉNOM de conseiller précédé d'un numéro.
-
-3. LIGNE VÉHICULE : "VIN | IMMAT | N°FABR | MODELE/VERSION | DATE LIV | KILOM"
-   - vin = exactement 17 caractères alphanumériques (lettres majuscules + chiffres). Si un caractère est ambigu (0/O, 1/I, 8/B), préférer le chiffre. Jamais de lettre O, I ou Q dans un VIN.
-   - modele = contenu MODELE/VERSION
-   - kilometrage = KILOM chiffres
-   ⚠ DATE LIV = date de livraison du véhicule, PAS la date de l'OR. Ne PAS l'extraire.
-
-4. BLOC NOM/PRENOM/ADRESSE = CLIENT → IGNORER
-
-5. ZONE INTERVENTIONS (milieu de page) :
-   Chaque intervention a une lettre (A, B, C...) et un LIBELLÉ (ex: "Diagnostic", "Remplacement airbag").
-   À droite du libellé de l'intervention il y a une colonne "IMPUT." avec un CODE COMPTE (ex: "90000G", "90010G", "93OE") → CE N'EST PAS UN MONTANT, c'est un numéro de compte d'imputation. NE JAMAIS l'utiliser comme montant.
-
-   Sous chaque intervention, un TABLEAU DE PIÈCES avec ces colonnes de gauche à droite :
-   Référence | Désignation | Quantité | Prix Unitaire | % Remise | Code TVA | Montant
-   La colonne "Montant" est la TOUTE DERNIÈRE colonne à DROITE (ex: 37,60 ; 269,90 ; 4,68).
-
-   Pour CHAQUE intervention (A, B, C...), extraire :
-   - plainte = le libellé/diagnostic de l'intervention
-   - lignes = TABLEAU de TOUTES les pièces de cette intervention, une entrée par ligne du tableau de pièces :
-       [{"ref":"code Référence (1re colonne, ex 8P0898201A)", "montant": nombre de la DERNIÈRE colonne Montant à droite (ex 269.90)}]
-     ⚠ N'OUBLIE AUCUNE LIGNE. Liste-les TOUTES, même s'il y en a 20, 30 ou 40. Chaque ligne du tableau = une entrée.
-   - NE calcule PAS la somme toi-même, donne juste chaque ligne. Le total sera calculé automatiquement.
-
-   ⚠ RÈGLE CRITIQUE sur les montants :
-   - Le montant de chaque ligne vient UNIQUEMENT de la colonne "Montant" la plus à DROITE (ex: 269,90 ; 37,60 ; 4,68)
-   - Le code "90000G", "90010G", "93OE" de la colonne IMPUT. n'est JAMAIS un montant
-   - Si une intervention est un DIAGNOSTIC sans pièce facturée, lignes = [] (tableau vide)
-   - Convertis les virgules en points (269,90 → 269.90)
-   Liste TOUTES les interventions dans "interventions".
-
-6. SECTION IMPUTATIONS (bas, fond gris) : contient SEULEMENT le N° compte (ex: 90010 G), le site (ex: GARANTIE BISCHHEIM) et un statut. AUCUN montant ici.
-
-Retourne UNIQUEMENT ce JSON sans markdown :
-{"code_site":null,"nor":null,"ccs":null,"vin":null,"modele":null,"kilometrage":null,"interventions":[{"plainte":null,"lignes":[{"ref":null,"montant":null}]}]}
-Les montants sont des nombres décimaux (ex: 269.90). N'oublie AUCUNE ligne de pièce.`;
-
-const PROMPT_SAGA=`Analyse cette capture SAGA/2 (demandes de garantie VW Group).
-Colonnes: Fabricant|VIN|N Demande|N TPI|Date reception|Date reparation|Date soumission|Justifie|Valeur demande|Valeur note credit|Type demande|Code dommage|Code avarie|Code reparation|Numero cas|Code-barres|Niveau traitement
-Partenaire en haut = KVPs.
-Extrais la ligne sélectionnée (ou 1ère ligne). JSON sans markdown :
-{"nor":null,"vin":null,"date_reception":null,"date_reparation":null,"date_soumission":null,"valeur_demande":null,"code_dommage":null,"code_avarie":null,"type_demande":null,"niveau_traitement":null,"partenaire":null}`;
-
-const PROMPT_OR=`Analyse cet ORDRE DE RÉPARATION papier (document GEA - Grand Est Automobiles).
-
-STRUCTURE DU DOCUMENT :
-
-1. EN-TÊTE HAUT-GAUCHE : logo de marque + nom société + adresse
-   - Logo SKODA / "SKODA Service" → marque Skoda
-   - Logo 4 anneaux / "INGOLSTADT" → marque Audi
-   - Logo VW / "WOLFSBURG" → marque VW
-   - Logo SEAT / "SPORT" → marque SEAT
-   - Adresse ville : OBERNAI, ILLKIRCH, BISCHHEIM, HOENHEIM, STRASBOURG, MUTZIG...
-   → marque = "audi" / "vw" / "seat" / "skoda"
-   → ville = ville de l'adresse société (en haut à gauche, PAS l'adresse client)
-
-2. HAUT-DROITE : "OR N°" suivi du numéro + "Le [date] à [heure]"
-   - nor = numéro après "OR N°" (ex: 714525, 616197)
-
-3. BLOC NOM/ADRESSE (droite) = CLIENT → IGNORER (nom, adresse, email, tél du client)
-
-4. LIGNE INFOS VÉHICULE (milieu, cases) :
-   - Type = modèle (ex: "FABIA 1.0 TSI 11", "A6 Avant TDI2.0")
-   - Châssis = VIN 17 caractères (ex: TMBER6PJ8R4065083)
-   - Conseiller Client = numéro + NOM (ex: "12 FLORENT BRAULT" → "FLORENT BRAULT")
-   - Date/heure d'entrée = date OR (ex: 18/05/2026)
-   - Immatriculation, Mise en circulation, Km
-
-5. TABLEAU "TRAVAUX DEMANDÉS PAR LE CLIENT" :
-   Chaque intervention commence par une lettre (A:, B:, C:...).
-   - plainte = le texte des travaux demandés (ex: "A: DIAGNOSTIC", "LE CLIENT SIGNALE QUE L'ECRAN...")
-   - Regrouper les lignes de la même intervention (A) ensemble
-   - piece = le CODE de la colonne "CODIFICATION" (référence pièce alphanumérique, ex: "4F1880204J", "657035869", "1EA971675BH"). Si plusieurs, séparer par " / ". Ce n'est PAS la désignation textuelle (AIRBAG, ECROU...).
-   - Les codes de la colonne CODIFICATION sont des références pièces, PAS des montants
-   - PRIX TTC à droite = montant si présent (souvent vide sur exemplaire client → null)
-
-Retourne UNIQUEMENT ce JSON sans markdown :
-{"marque":null,"ville":null,"nor":null,"vin":null,"modele":null,"ccs":null,"date_or":null,"kilometrage":null,"interventions":[{"plainte":null,"piece":null,"montant":null}]}
-date_or au format JJ/MM/AAAA. montant = null si pas de prix TTC visible.`;
 
 // ── ÉTAPES ──
 window.goToStep2=function(){
@@ -3318,51 +3165,6 @@ window.importSuiviRattrapage=async function(file){
   }
 };
 
-// ── CLÉ API ANTHROPIC (partagée via Firebase, configurable par Omar uniquement) ──
-window.configureApiKey=function(){
-  // Seul Omar peut modifier la clé partagée
-  if(_currentUser!=='Omar'){
-    if(window._sharedApiKey){
-      toast('La clé API est gérée par Omar — déjà configurée ✓','info');
-    } else {
-      toast('La clé API doit être configurée par Omar','info');
-    }
-    return;
-  }
-  const current=getApiKey();
-  const msg=current
-    ?`Clé API partagée configurée (${current.slice(0,12)}...).\n\nElle est utilisée par toute l'équipe.\nEntrez une nouvelle clé pour la changer, ou laissez vide pour annuler :`
-    :'Entrez la clé API Anthropic (sk-ant-...).\nElle sera partagée avec toute l\'équipe TeamGarantie :';
-  const k=prompt(msg,current||'');
-  if(k===null)return;
-  if(k&&k.startsWith('sk-ant')){
-    // Sauvegarder dans Firebase (partagée)
-    window._set(window._ref(window._db,'config/anthropic_key'),k)
-      .then(()=>{toast('Clé API enregistrée pour toute l\'équipe ✓','success');})
-      .catch(err=>{toast('Erreur : '+err.message,'error');});
-  } else if(k===''){
-    window._set(window._ref(window._db,'config/anthropic_key'),'')
-      .then(()=>{toast('Clé API effacée','info');});
-  } else {
-    toast('Clé invalide (doit commencer par sk-ant-)','error');
-  }
-  setTimeout(updateApiStatus,500);
-};
-
-function updateApiStatus(){
-  const el=document.getElementById('api-status');
-  if(!el)return;
-  const key=getApiKey();
-  if(key){
-    el.textContent='🔑 API OK';
-    el.style.background='var(--bg3)';el.style.color='var(--accent)';
-    el.title=_currentUser==='Omar'?'Clé partagée active — cliquer pour modifier':'Clé partagée active (gérée par Omar)';
-  } else {
-    el.textContent='⚠ Clé API';
-    el.style.background='#f5ecd0';el.style.color='#a07000';
-    el.title=_currentUser==='Omar'?'Cliquer pour configurer la clé de l\'équipe':'En attente de configuration par Omar';
-  }
-}
 
 // ════════ AMÉLIORATIONS ════════
 
