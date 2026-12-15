@@ -1083,8 +1083,13 @@ function ocrAnalyserDCS(texte,texteVIN){
   const r={code_site:null,nor:null,ccs:null,vin:null,modele:null,kilometrage:null,interventions:[]};
   let m=plat.match(/\b(G[I1l]DA[A-Z]{3,8})\b/)||plat.match(/\b([A-Z]{6,14})\s+N\s*[°º"o0*]?\s*[O0]\s*R\b/);
   if(m)r.code_site=ocrCodeSite(m[1].replace(/^G[1l]/,'GI'));
-  m=plat.match(/N\s*[°º"o0*]?\s*[O0]\s*R\s*[:|.]?\s*(\d{5,7})/i)||plat.match(/\bG[I1l]DA[A-Z]{3,8}\s+(\d{6})\b/);
+  m=plat.match(/N\s*[°º"o0*]?\s*[O0]\s*R\s*[:|.]?\s*(\d{5,7})/i)
+    ||plat.match(/\b[O0]\s*R\s*N\s*[°º"o0*•.]?\s*[:|.]?\s*(\d{5,7})/i)   // OR papier : « OR N° 652811 »
+    ||plat.match(/\bG[I1l]DA[A-Z]{3,8}\s+(\d{6})\b/);
   if(m)r.nor=m[1].slice(-6);
+  // OR papier : « OR N° 652811  Le 23/11/2026 à 14:39 » → date de l'OR
+  m=plat.match(/\b[O0]\s*R\s*N\s*[°º"o0*•.]?\s*[:|.]?\s*\d{5,7}\s+L[ea]\s+(\d{2}[\/.]\d{2}[\/.]\d{4})/i);
+  if(m)r.date_or=m[1];
   m=plat.match(/CCS\s*[|:]?\s*\d{0,3}\s+([A-Za-zÀ-ÿ'’\-]+(?:\s+[A-Za-zÀ-ÿ'’\-]+){0,4}?)\s+[EÉ]QU[I1l]PE/i);
   if(m)r.ccs=m[1].replace(/\s+/g,' ').trim().toUpperCase();
   r.vin=ocrVIN((texteVIN||'')+'\n'+t)||null;
@@ -2224,17 +2229,22 @@ window.generatePDF=async function(){
     y+=4;
     try{
       const iw=window._captureW, ih=window._captureH;
-      const maxW=120;
+      const maxW=180;
       // La capture ne doit pas empiéter sur l'espace réservé au contrôleur
-      const placeRestante=Math.max(30,283-y-8-ESPACE_CONTROLEUR);
-      const maxH=Math.min(90,placeRestante);
+      let placeRestante=283-y-8-ESPACE_CONTROLEUR;
+      // Trop peu de place pour une capture lisible → elle passe en pleine page, page 2
+      const hPleine=Math.min(maxW*ih/iw,250);
+      if(placeRestante<Math.min(hPleine,140)){
+        doc.addPage();y=20;placeRestante=283-y-8-ESPACE_CONTROLEUR;
+      }
+      const maxH=placeRestante;
       let w=maxW, h=w*ih/iw;
       if(h>maxH){h=maxH;w=h*iw/ih;}
       w=Math.round(w);h=Math.round(h);
       // Titre zone capture (bandeau orange)
       doc.setFillColor(133,79,11);doc.rect(15,y-4,3,5.5,'F');
       doc.setFontSize(9);doc.setFont('helvetica','bold');doc.setTextColor(133,79,11);
-      doc.text('Capture — Motif du retour',21,y);
+      doc.text('Capture — Motif du retour'+(nor&&nor!=='—'?' (OR '+nor+')':''),21,y);
       y+=5;
       // Cadre + image centrée
       const imgX=Math.round((210-w)/2);
