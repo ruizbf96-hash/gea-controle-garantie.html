@@ -1019,7 +1019,7 @@ function ocrChargerTesseract(){
   return _ocrChargement;
 }
 
-// Image agrandie ×2, niveaux de gris, contraste (le bandeau turquoise devient clair, le texte reste noir)
+// Image agrandie ×2, fond turquoise → blanc, le reste en niveaux de gris (le texte noir ou bleu reste foncé)
 function ocrPreparer(src){
   return new Promise((ok,ko)=>{
     const img=new Image();
@@ -1032,9 +1032,10 @@ function ocrPreparer(src){
       x.drawImage(img,0,0,c.width,c.height);
       const d=x.getImageData(0,0,c.width,c.height),p=d.data;
       for(let i=0;i<p.length;i+=4){
-        let g=Math.max(p[i],p[i+1],p[i+2]);
-        g=g>150?255:g<60?0:(g-60)*255/90;
-        p[i]=p[i+1]=p[i+2]=g;
+        const r=p[i],g=p[i+1],b=p[i+2];
+        let v=(g>110&&b>110&&g-r>50)?255:0.299*r+0.587*g+0.114*b;
+        v=Math.min(255,Math.max(0,(v-40)*255/160));
+        p[i]=p[i+1]=p[i+2]=v;
       }
       x.putImageData(d,0,0);
       ok(c);
@@ -1064,55 +1065,78 @@ function ocrVIN(texte){
 const ocrNombre=s=>{const n=parseFloat(String(s).replace(/\s/g,'').replace(',','.'));return isNaN(n)?null:n;};
 const ocrLignes=t=>t.split('\n').map(l=>l.replace(/\s+/g,' ').trim()).filter(Boolean);
 
+// Code site lu avec une lettre fausse (GIDAVWEIS) → code connu le plus proche
+function ocrCodeSite(code){
+  if(!code||typeof SITE_MAP==='undefined'||SITE_MAP[code])return code;
+  const dist=(a,b)=>{const m=[...Array(b.length+1).keys()];for(let i=1;i<=a.length;i++){let prev=m[0];m[0]=i;for(let j=1;j<=b.length;j++){const t=m[j];m[j]=Math.min(m[j]+1,m[j-1]+1,prev+(a[i-1]===b[j-1]?0:1));prev=t;}}return m[b.length];};
+  let best=null,bd=3;
+  Object.keys(SITE_MAP).filter(k=>/^GIDA/.test(k)).forEach(k=>{const d=dist(code,k);if(d<bd){bd=d;best=k;}});
+  return best||code;
+}
+
 // ── Écran OR de DCSnet Neo ──
+// En-tête : [CODE SITE] N°OR … CCS nn NOM EQUIPE … / ligne VIN, modèle, date liv., km
+// Interventions : lettre (A, B…) puis « LIBELLÉ  ÉTAT  IMPUT. (91000P) »
+// Tableau : lignes de texte (plainte client, IQ) puis lignes pièces « Réf  Désignation  Qté  PU  Remise  TVA  Montant »
 function ocrAnalyserDCS(texte,texteVIN){
   const t=String(texte||'').replace(/\r/g,''),plat=t.replace(/\s+/g,' ');
   const r={code_site:null,nor:null,ccs:null,vin:null,modele:null,kilometrage:null,interventions:[]};
-  let m=plat.match(/\b(GIDA[A-Z]{3,8})\b/)||plat.match(/\b([A-Z]{6,14})\s+N\s*[°º"o0*]?\s*[O0]\s*R\b/);
-  if(m)r.code_site=m[1];
-  m=plat.match(/N\s*[°º"o0*]?\s*[O0]\s*R\s*[:|.]?\s*(\d{5,7})/i);
+  let m=plat.match(/\b(G[I1l]DA[A-Z]{3,8})\b/)||plat.match(/\b([A-Z]{6,14})\s+N\s*[°º"o0*]?\s*[O0]\s*R\b/);
+  if(m)r.code_site=ocrCodeSite(m[1].replace(/^G[1l]/,'GI'));
+  m=plat.match(/N\s*[°º"o0*]?\s*[O0]\s*R\s*[:|.]?\s*(\d{5,7})/i)||plat.match(/\bG[I1l]DA[A-Z]{3,8}\s+(\d{6})\b/);
   if(m)r.nor=m[1].slice(-6);
   m=plat.match(/CCS\s*[|:]?\s*\d{0,3}\s+([A-Za-zÀ-ÿ'’\-]+(?:\s+[A-Za-zÀ-ÿ'’\-]+){0,4}?)\s+[EÉ]QU[I1l]PE/i);
   if(m)r.ccs=m[1].replace(/\s+/g,' ').trim().toUpperCase();
   r.vin=ocrVIN((texteVIN||'')+'\n'+t)||null;
-  // « DATE LIV  KILOM » : la date est celle de livraison (pas reprise), le nombre qui suit = km
   m=plat.match(/\d{2}[\/.]\d{2}[\/.]\d{4}\s+(\d{1,3}(?:[ .]\d{3})+|\d{1,7})\b/);
   if(m)r.kilometrage=m[1].replace(/[ .]/g,'');
   m=plat.match(/\b((?:SKODA|ŠKODA|VW|VOLKSWAGEN|AUDI|SEAT|CUPRA)\b[^|]{2,40}?)\s+\d{2}[\/.]\d{2}[\/.]\d{4}/i);
   if(m)r.modele=m[1].trim();
 
-  // Interventions (A, B, C…) et lignes du tableau : Référence | Désignation | Qté | PU | Remise | TVA | Montant
   const reLigne=/^(N ?\d{6,9}|[0-9A-Z]{8,14}|[0-9A-Z]{3} [0-9A-Z]{3} [0-9A-Z]{3}(?: [A-Z]{1,3})?)\s+\S.*?\d+[.,]\d{2}\s*\S{0,3}$/i;
-  const reInterv=/^([A-J])\s*[-.):|]?\s+([A-Za-zÀ-ÿ].{2,}?)(?:\s+9\d{3,4}\s?[A-Z]{0,2})?$/;
-  let cur=null;
-  ocrLignes(t).forEach(l=>{
+  const reImput=/\b9\d{3,4} ?[A-Z]{0,2}\b/;              // compte d'imputation (91000P, 90010G…)
+  const reFin=/^(9\d{3,4} ?[A-Z]{0,2}\s|IMPUTATIONS|Facturation)/i; // section imputations (bas de page)
+  const reStatut=/\s(CLOTUREE|CL[O0]TUR[EÉ]E|PIECES? SERVIES?|EN COURS|OUVERTE?|TERMINEE|FACTUREE)\b.*$/i;
+  const lignes=t.split('\n').map(l=>l.trim()).filter(Boolean);
+  let cur=null,lettre=null,fini=false;
+  const nouvelle=(l,txt)=>{cur={lettre:l,libelle:txt,texte:[],lignes:[]};r.interventions.push(cur);};
+  lignes.forEach(brut=>{
+    if(fini)return;
+    const l=brut.replace(/\s+/g,' ');
+    if(cur&&reFin.test(l)){fini=true;return;}
+    // Lettre seule sur sa ligne (A, B…) : annonce l'intervention suivante
+    if(/^[A-J]$/.test(l)){lettre=l;return;}
+    // Ligne pièce / main-d'œuvre
     const p=l.match(reLigne);
-    if(p){
-      const ref=p[1].replace(/\s/g,'').toUpperCase();
-      // dernier nombre à 2 décimales de la ligne = colonne Montant
+    if(p&&cur){
       const tous=l.match(/(?<![\d.,])\d+[.,]\d{2}(?![\d.,])/g)||[];
-      const montant=ocrNombre(tous[tous.length-1]);
-      if(!cur){cur={plainte:'',lignes:[]};r.interventions.push(cur);}
-      cur.lignes.push({ref,montant});
+      cur.lignes.push({ref:p[1].replace(/\s/g,'').toUpperCase(),montant:ocrNombre(tous[tous.length-1])});
       return;
     }
-    const iv=l.match(reInterv);
-    if(iv&&!/^(VIN|CCS|N\s?°?\s?OR|NOM|PRENOM|ADRESSE)/i.test(iv[2])){
-      cur={plainte:iv[2].trim(),lignes:[]};r.interventions.push(cur);
+    // Ligne d'intervention : contient un compte d'imputation (sans commencer par lui)
+    if(reImput.test(l)&&!/^\d/.test(l)&&!/\d{2}[\/.]\d{2}[\/.]\d{4}/.test(l)){
+      let lib=l.replace(reStatut,'').replace(reImput,'');
+      let lt=lettre;const m1=lib.match(/^([A-J])\s+(.*)$/);if(!lt&&m1){lt=m1[1];lib=m1[2];}
+      // retirer les icônes lues comme « OR) [Fac) »
+      lib=lib.split(' ').filter(w=>!/[\[\]\(\)|{}©®]/.test(w)&&!/^(OR|FAC)$/i.test(w)).join(' ').replace(/\s*[:;.,\-]+\s*$/,'').trim();
+      if(/[A-Za-zÀ-ÿ]{2}/.test(lib)){nouvelle(lt,lib);lettre=null;return;}
+    }
+    // Texte du tableau (plainte client, N° IQ) : avant les lignes pièces de l'intervention
+    if(cur&&!cur.lignes.length){
+      const txt=l.replace(/^[^A-Za-zÀ-ÿ0-9]*\b[A-Za-z]?\.?\s+(?=[A-ZÀ-Ü]{2})/,'').replace(/\b[lI1|]Q\s*[:n°º]*\s*(\d{9,10})\b/g,'IQ $1');
+      if(/\bIQ \d{9,10}\b/.test(txt)||(txt.match(/[A-Za-zÀ-ÿ]{3,}/g)||[]).length>=3)cur.texte.push(txt);
     }
   });
-  // Plainte client « LE CLIENT … » si aucune intervention n'a de libellé
-  if(!r.interventions.some(i=>i.plainte)){
-    const ls=ocrLignes(t),d=ls.findIndex(l=>/\bLE CLIENT\b|\bCLIENT SIGNALE\b/i.test(l));
-    if(d>=0){
-      const bloc=[];
-      for(let i=d;i<ls.length&&bloc.length<4;i++){
-        if(i>d&&(/^\*+$/.test(ls[i].replace(/\s/g,''))||reLigne.test(ls[i])))break;
-        bloc.push(ls[i].replace(/^.*?(LE CLIENT)/i,'$1'));
-      }
-      const pl=bloc.join(' ').replace(/\s*\*+\s*$/,'').trim();
-      if(r.interventions.length)r.interventions[0].plainte=pl;else r.interventions.push({plainte:pl,lignes:[]});
-    }
+  r.interventions=r.interventions.map(iv=>({plainte:iv.texte.length?iv.texte.join(' '):iv.libelle,lignes:iv.lignes}));
+
+  // Écran sans ligne d'intervention reconnue : pièces + plainte « LE CLIENT … » en une seule intervention
+  if(!r.interventions.length){
+    const ls=ocrLignes(t);
+    const pcs=ls.map(l=>{const p=l.match(reLigne);if(!p)return null;const tous=l.match(/(?<![\d.,])\d+[.,]\d{2}(?![\d.,])/g)||[];return{ref:p[1].replace(/\s/g,'').toUpperCase(),montant:ocrNombre(tous[tous.length-1])};}).filter(Boolean);
+    const d=ls.findIndex(l=>/\bL[AE] CLIENTE?\b/i.test(l));
+    let pl='';
+    if(d>=0){const bloc=[];for(let i=d;i<ls.length&&bloc.length<6&&!reLigne.test(ls[i])&&!reFin.test(ls[i]);i++)bloc.push(ls[i]);pl=bloc.join(' ').replace(/\b[lI1|]Q\s*(\d{9,10})/g,'IQ $1');}
+    if(pcs.length||pl)r.interventions.push({plainte:pl,lignes:pcs});
   }
   return r;
 }
