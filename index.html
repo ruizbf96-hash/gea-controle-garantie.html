@@ -1246,7 +1246,7 @@ function normalizeInterventions(data){
     if(Array.isArray(iv.lignes)&&iv.lignes.length){
       // Références jointes
       const refs=iv.lignes.map(l=>(l.ref||'').toString().trim()).filter(Boolean);
-      iv.piece=refs.join(' / ');
+      iv.piece=refs.join('\n');
       // Somme des montants (côté code = fiable)
       let total=0;
       iv.lignes.forEach(l=>{
@@ -1314,7 +1314,7 @@ function showVerifyPopup(d){
       const nbInfo=iv._nbLignes?` <span style="color:var(--accent);font-size:10px;">(${iv._nbLignes} pièce${iv._nbLignes>1?'s':''} additionnée${iv._nbLignes>1?'s':''})</span>`:'';
       html+=`
         <div class="verify-field"><label>${letter}. Plainte</label><textarea id="vf-pl-${i}" rows="2">${(iv.plainte||'').replace(/</g,'&lt;')}</textarea></div>
-        <div class="verify-field"><label>${letter}. Réf. pièce</label><input id="vf-pc-${i}" value="${(iv.piece||'').replace(/"/g,'&quot;')}"></div>
+        <div class="verify-field"><label>${letter}. Réf. pièce</label><textarea id="vf-pc-${i}" rows="${Math.max(1,refsEnLignes(iv.piece).split('\n').length)}" style="font-family:'IBM Plex Mono',monospace;">${refsEnLignes(iv.piece).replace(/</g,'&lt;')}</textarea></div>
         <div class="verify-field"><label>${letter}. Montant${nbInfo}</label><input id="vf-mt-${i}" value="${cleanMt}"></div>
       `;
     });
@@ -1431,6 +1431,8 @@ window.manualForm=function(){
 // ── INTERVENTIONS DYNAMIQUES ──
 let _intervCount=0;
 
+// Références pièces : une par ligne (les anciens dossiers « A / B / C » sont convertis à l'affichage)
+function refsEnLignes(p){return String(p||'').split(/\s*\/\s*|\n/).map(x=>x.trim()).filter(Boolean).join('\n');}
 window.addIntervention=function(plainte='',piece='',montant='',factu=''){
   // Si appelé via onclick, le 1er argument est un Event → ignorer
   if(plainte&&typeof plainte==='object'){plainte='';piece='';montant='';factu='';}
@@ -1451,7 +1453,7 @@ window.addIntervention=function(plainte='',piece='',montant='',factu=''){
     </div>
     <div class="field">
       <label>Référence pièce</label>
-      <input type="text" id="iv-piece-${id}" value="${(piece||'').replace(/"/g,'&quot;')}">
+      <textarea id="iv-piece-${id}" rows="${Math.max(1,refsEnLignes(piece).split('\n').length)}" style="min-height:0;font-family:'IBM Plex Mono',monospace;" placeholder="Une référence par ligne">${refsEnLignes(piece).replace(/</g,'&lt;')}</textarea>
     </div>
     <div class="field">
       <label>Montant (€)</label>
@@ -1485,10 +1487,9 @@ window.delIntervention=function(id){
   const el=document.getElementById('interv-'+id);
   if(el){
     // Sauvegarder le contenu avant suppression
-    const plainte=el.querySelector('textarea')?.value||'';
-    const inputs=el.querySelectorAll('input');
-    const piece=inputs[0]?.value||'';
-    const montant=inputs[1]?.value||'';
+    const plainte=el.querySelector('[id^="iv-plainte-"]')?.value||'';
+    const piece=el.querySelector('[id^="iv-piece-"]')?.value||'';
+    const montant=el.querySelector('[id^="iv-montant-"]')?.value||'';
     const factu=el.querySelector('select')?.value||'';
     _lastDeleted={plainte,piece,montant,factu};
     el.remove();
@@ -1545,10 +1546,9 @@ function getInterventions(){
   const blocks=document.querySelectorAll('#interventions-container .interv-block');
   const result=[];
   blocks.forEach((b,i)=>{
-    const plainte=b.querySelector('textarea')?.value||'';
-    const inputs=b.querySelectorAll('input');
-    const piece=inputs[0]?.value||'';
-    const montant=inputs[1]?.value||'';
+    const plainte=b.querySelector('[id^="iv-plainte-"]')?.value||'';
+    const piece=(b.querySelector('[id^="iv-piece-"]')?.value||'').split('\n').map(x=>x.trim()).filter(Boolean).join('\n');
+    const montant=b.querySelector('[id^="iv-montant-"]')?.value||'';
     if(plainte||piece||montant){
       result.push({letter:String.fromCharCode(65+i),plainte,piece,montant});
     }
@@ -2119,8 +2119,7 @@ window.generatePDF=async function(){
       }
       // texte plainte + pièce
       doc.setTextColor(40,45,60);doc.setFontSize(9);doc.setFont('helvetica','normal');
-      const pieceTxt=iv.piece?(' — '+iv.piece):'';
-      const plLines=doc.splitTextToSize((iv.plainte||'')+pieceTxt,150);
+      const plLines=doc.splitTextToSize(iv.plainte||'',150).concat(refsEnLignes(iv.piece).split('\n').filter(Boolean).map(r=>'Réf. '+r));
       doc.text(plLines,25,y);
       y+=Math.max(4.5,plLines.length*4.5);
       // badge statut facturation coloré
@@ -2886,7 +2885,7 @@ window.showDetail=function(id){
     <div class="detail-row"><div class="detail-label">Montant</div><div class="detail-val">${d.montant||'—'} €</div></div>
     ${d.typegar?`<div class="detail-row"><div class="detail-label">Type garantie</div><div class="detail-val" style="color:#0a6ec8;font-weight:600;">${d.typegar}</div></div>`:''}
     ${d.codedommage?`<div class="detail-row"><div class="detail-label">Code dommage</div><div class="detail-val" style="font-family:'IBM Plex Mono',monospace;font-weight:600;">${d.codedommage}</div></div>`:''}
-    <div class="detail-row"><div class="detail-label">Interventions</div><div class="detail-val">${(Array.isArray(d.interventions)&&d.interventions.length)?d.interventions.map(iv=>{const fl={possible:'Facturation possible',facturegar:'Facturé en garantie',nonfacturable:'Non facturable',cession:'Cession'};const fc={possible:'#00c896',facturegar:'#3498db',nonfacturable:'#ff4d6a',cession:'#f5a623'};return `<div style="margin-bottom:8px;"><strong style="color:var(--accent2);">${iv.letter||'•'}.</strong> ${iv.plainte||''}${iv.piece?' — '+iv.piece:''}${iv.montant?' ('+iv.montant+' €)':''}${iv.factu?` <span class="sbadge" style="background:${fc[iv.factu]}20;color:${fc[iv.factu]};border:1px solid ${fc[iv.factu]}40;">${fl[iv.factu]}</span>`:''}</div>`;}).join(''):(d.intervention||d.plainte||'—')}</div></div>
+    <div class="detail-row"><div class="detail-label">Interventions</div><div class="detail-val">${(Array.isArray(d.interventions)&&d.interventions.length)?d.interventions.map(iv=>{const fl={possible:'Facturation possible',facturegar:'Facturé en garantie',nonfacturable:'Non facturable',cession:'Cession'};const fc={possible:'#00c896',facturegar:'#3498db',nonfacturable:'#ff4d6a',cession:'#f5a623'};return `<div style="margin-bottom:8px;"><strong style="color:var(--accent2);">${iv.letter||'•'}.</strong> ${iv.plainte||''}${iv.montant?' ('+iv.montant+' €)':''}${iv.piece?'<div style="font-family:\'IBM Plex Mono\',monospace;font-size:12px;margin-top:2px;">'+refsEnLignes(iv.piece).split('\n').map(r=>r.replace(/</g,'&lt;')).join('<br>')+'</div>':''}${iv.factu?` <span class="sbadge" style="background:${fc[iv.factu]}20;color:${fc[iv.factu]};border:1px solid ${fc[iv.factu]}40;">${fl[iv.factu]}</span>`:''}</div>`;}).join(''):(d.intervention||d.plainte||'—')}</div></div>
     <div class="detail-row"><div class="detail-label">Statut contrôle</div><div class="detail-val">${(()=>{const dossierStatuts=GROUPE_DOSSIER.filter(k=>d[k]);return dossierStatuts.length?dossierStatuts.map(k=>`<span class="sbadge" style="background:${STATUT_COLORS[k]}20;color:${STATUT_COLORS[k]};border:1px solid ${STATUT_COLORS[k]}40;margin:2px;">${STATUT_LABELS[k]}</span>`).join(''):'Aucun';})()}</div></div>
     <div class="detail-row" style="background:var(--bg2);border-radius:8px;padding:12px;margin:6px 0;display:block;">
       <div class="detail-label" style="margin-bottom:8px;">Statut facturation <span style="font-size:10px;color:var(--text3);text-transform:none;">(après 2e contrôle)</span></div>
@@ -3043,7 +3042,7 @@ window.exportExcel=function(){
   };
   // Intervention réalisée (concaténation des plaintes/pièces)
   const interv=d=>{
-    if(Array.isArray(d.interventions))return d.interventions.map(i=>[i.plainte,i.piece].filter(Boolean).join(' — ')).join(' | ');
+    if(Array.isArray(d.interventions))return d.interventions.map(i=>[i.plainte,refsEnLignes(i.piece).split('\n').filter(Boolean).join(', ')].filter(Boolean).join(' — ')).join(' | ');
     return d.intervention||'';
   };
   const xMark=v=>v?'X':'';
