@@ -1033,8 +1033,10 @@ function ocrPreparer(src){
       const d=x.getImageData(0,0,c.width,c.height),p=d.data;
       for(let i=0;i<p.length;i+=4){
         const r=p[i],g=p[i+1],b=p[i+2];
-        let v=(g>110&&b>110&&g-r>50)?255:0.299*r+0.587*g+0.114*b;
-        v=Math.min(255,Math.max(0,(v-40)*255/160));
+        let v;
+        if(b-r>70&&b-g>35)v=0;                                           // texte bleu (N°OR, CCS, plainte), même clair
+        else if(g>110&&b>110&&g-r>50&&Math.abs(g-b)<45)v=255;            // fond turquoise des en-têtes
+        else v=Math.min(255,Math.max(0,(0.299*r+0.587*g+0.114*b-40)*255/160));
         p[i]=p[i+1]=p[i+2]=v;
       }
       x.putImageData(d,0,0);
@@ -1068,10 +1070,14 @@ const ocrLignes=t=>t.split('\n').map(l=>l.replace(/\s+/g,' ').trim()).filter(Boo
 // Code site lu avec une lettre fausse (GIDAVWEIS) → code connu le plus proche
 function ocrCodeSite(code){
   if(!code||typeof SITE_MAP==='undefined'||SITE_MAP[code])return code;
+  const c0=String(code).toUpperCase().replace(/^G[1L]DA/,'GIDA');
+  const cn=/^GIDA/.test(c0)?'GIDA'+c0.slice(4).replace(/0/g,'O').replace(/1/g,'I').replace(/5/g,'S').replace(/8/g,'B'):c0;
+  if(SITE_MAP[cn])return cn;
+  code=cn;
   const dist=(a,b)=>{const m=[...Array(b.length+1).keys()];for(let i=1;i<=a.length;i++){let prev=m[0];m[0]=i;for(let j=1;j<=b.length;j++){const t=m[j];m[j]=Math.min(m[j]+1,m[j-1]+1,prev+(a[i-1]===b[j-1]?0:1));prev=t;}}return m[b.length];};
-  let best=null,bd=3;
-  Object.keys(SITE_MAP).filter(k=>/^GIDA/.test(k)).forEach(k=>{const d=dist(code,k);if(d<bd){bd=d;best=k;}});
-  return best||code;
+  let best=null,bd=3,ex=false;
+  Object.keys(SITE_MAP).filter(k=>/^GIDA/.test(k)).forEach(k=>{const d=dist(code,k);if(d<bd){bd=d;best=k;ex=false;}else if(d===bd)ex=true;});
+  return best&&!ex?best:code;
 }
 
 // Conseiller (CCS) : « CCS 12 Paul DUPONT  EQUIPE ME » — tolère les erreurs de lecture
@@ -1087,7 +1093,7 @@ function ocrCCS(plat){
   const STOP=/^([EÉ][QO0]U[I1l|!]?P[EÉ€]?S?|CAISSE|ORV|VIN|IMMAT|N[°º]|NOR|DATE|TEL|T[EÉ]L)\b/i;
   const lire=reste=>{
     const mots=[];
-    for(const w0 of reste.replace(/^[\s|:.\-–—_]*(\d{1,3})?[\s|:.\-–—_]*/,'').split(/\s+/)){
+    for(const w0 of reste.replace(/([A-Za-zÀ-ÿ])[\/\\]([A-Za-zÀ-ÿ])/g,'$1 $2').replace(/^[\s|:.\-–—_]*(\d{1,3})?[\s|:.\-–—_]*/,'').split(/\s+/)){
       const w=w0.replace(/^[|:.\-–—_]+|[|:\-–—_]+$/g,'');
       if(!w||STOP.test(w)||/\d/.test(w)||/[|\[\]{}()]/.test(w)||mots.length>=5)break;
       if(!/^[A-Za-zÀ-ÿ'’.\-]+$/.test(w))break;
@@ -1115,11 +1121,12 @@ function ocrCCS(plat){
 function ocrAnalyserDCS(texte,texteVIN){
   const t=String(texte||'').replace(/\r/g,''),plat=t.replace(/\s+/g,' ');
   const r={code_site:null,nor:null,ccs:null,vin:null,modele:null,kilometrage:null,interventions:[]};
-  let m=plat.match(/\b(G[I1l]DA[A-Z]{3,8})\b/)||plat.match(/\b([A-Z]{6,14})\s+N\s*[°º"o0*]?\s*[O0]\s*R\b/);
+  let m=plat.match(/\b(G[I1l]DA[A-Z0-9]{3,8})\b/)||plat.match(/\b([A-Z]{6,14})\s+N\s*[°º"'o0*]?\s*[O0]\s*R\b/);
   if(m)r.code_site=ocrCodeSite(m[1].replace(/^G[1l]/,'GI'));
-  m=plat.match(/N\s*[°º"o0*]?\s*[O0]\s*R\s*[:|.]?\s*(\d{5,7})/i)
-    ||plat.match(/\b[O0]\s*R\s*N\s*[°º"o0*•.]?\s*[:|.]?\s*(\d{5,7})/i)   // OR papier : « OR N° 652811 »
-    ||plat.match(/\bG[I1l]DA[A-Z]{3,8}\s+(\d{6})\b/);
+  m=plat.match(/N\s*[°º"'’`o0*.]?\s*[O0Q]\s*R\s*[:|.;]?\s*(\d{5,7})(?!\d)/i)
+    ||plat.match(/\b[O0]\s*R\s*N\s*[°º"'’o0*•.]?\s*[:|.]?\s*(\d{5,7})(?!\d)/i)   // OR papier : « OR N° 652811 »
+    ||plat.match(/\bG[I1l]DA[A-Z0-9]{3,8}\s+(?:N\S{0,4}\s+)?(\d{6})\b/)
+    ||plat.match(/(?:^|\s)(\d{6})\s*[|:]?\s*C\s?[CG]\s?[S5$]\b/i);             // numéro juste avant « CCS »
   if(m)r.nor=m[1].slice(-6);
   // OR papier : « OR N° 652811  Le 23/11/2026 à 14:39 » → date de l'OR
   m=plat.match(/\b[O0]\s*R\s*N\s*[°º"o0*•.]?\s*[:|.]?\s*\d{5,7}\s+L[ea]\s+(\d{2}[\/.]\d{2}[\/.]\d{4})/i);
