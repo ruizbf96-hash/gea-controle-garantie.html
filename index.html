@@ -1033,8 +1033,10 @@ function ocrPreparer(src){
       const d=x.getImageData(0,0,c.width,c.height),p=d.data;
       for(let i=0;i<p.length;i+=4){
         const r=p[i],g=p[i+1],b=p[i+2];
-        let v=(g>110&&b>110&&g-r>50)?255:0.299*r+0.587*g+0.114*b;
-        v=Math.min(255,Math.max(0,(v-40)*255/160));
+        let v;
+        if(b-r>70&&b-g>35)v=0;                                           // texte bleu (N°OR, CCS, plainte), même clair
+        else if(g>110&&b>110&&g-r>50&&Math.abs(g-b)<45)v=255;            // fond turquoise des en-têtes
+        else v=Math.min(255,Math.max(0,(0.299*r+0.587*g+0.114*b-40)*255/160));
         p[i]=p[i+1]=p[i+2]=v;
       }
       x.putImageData(d,0,0);
@@ -1068,10 +1070,48 @@ const ocrLignes=t=>t.split('\n').map(l=>l.replace(/\s+/g,' ').trim()).filter(Boo
 // Code site lu avec une lettre fausse (GIDAVWEIS) → code connu le plus proche
 function ocrCodeSite(code){
   if(!code||typeof SITE_MAP==='undefined'||SITE_MAP[code])return code;
+  const c0=String(code).toUpperCase().replace(/^G[1L]DA/,'GIDA');
+  const cn=/^GIDA/.test(c0)?'GIDA'+c0.slice(4).replace(/0/g,'O').replace(/1/g,'I').replace(/5/g,'S').replace(/8/g,'B'):c0;
+  if(SITE_MAP[cn])return cn;
+  code=cn;
   const dist=(a,b)=>{const m=[...Array(b.length+1).keys()];for(let i=1;i<=a.length;i++){let prev=m[0];m[0]=i;for(let j=1;j<=b.length;j++){const t=m[j];m[j]=Math.min(m[j]+1,m[j-1]+1,prev+(a[i-1]===b[j-1]?0:1));prev=t;}}return m[b.length];};
-  let best=null,bd=3;
-  Object.keys(SITE_MAP).filter(k=>/^GIDA/.test(k)).forEach(k=>{const d=dist(code,k);if(d<bd){bd=d;best=k;}});
-  return best||code;
+  let best=null,bd=3,ex=false;
+  Object.keys(SITE_MAP).filter(k=>/^GIDA/.test(k)).forEach(k=>{const d=dist(code,k);if(d<bd){bd=d;best=k;ex=false;}else if(d===bd)ex=true;});
+  return best&&!ex?best:code;
+}
+
+// Conseiller (CCS) : « CCS 12 Paul DUPONT  EQUIPE ME » — tolère les erreurs de lecture
+// (CC5, CGS, EOUIPE, mots collés « PaulDUPONT », séparateurs | : -, initiale « J. »)
+function ocrCCS(plat){
+  const s=String(plat||'');
+  const norm=v=>v.toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^A-Z]/g,'');
+  // 1) Nom déjà connu (dossiers précédents) présent dans le texte, même collé
+  const connus=[...new Set(Object.values(window._dossiers||{}).map(d=>(d.ccs||'').trim()).filter(v=>v&&norm(v).length>=5))];
+  const sn=norm(s);
+  const trouve=connus.filter(v=>sn.includes(norm(v))).sort((a,b)=>norm(b).length-norm(a).length)[0];
+  // 2) Lecture après l'étiquette CCS (ou, sans étiquette, entre N°OR … et EQUIPE)
+  const STOP=/^([EÉ][QO0]U[I1l|!]?P[EÉ€]?S?|CAISSE|ORV|VIN|IMMAT|N[°º]|NOR|DATE|TEL|T[EÉ]L)\b/i;
+  const lire=reste=>{
+    const mots=[];
+    for(const w0 of reste.replace(/([A-Za-zÀ-ÿ])[\/\\]([A-Za-zÀ-ÿ])/g,'$1 $2').replace(/^[\s|:.\-–—_]*(\d{1,3})?[\s|:.\-–—_]*/,'').split(/\s+/)){
+      const w=w0.replace(/^[|:.\-–—_]+|[|:\-–—_]+$/g,'');
+      if(!w||STOP.test(w)||/\d/.test(w)||/[|\[\]{}()]/.test(w)||mots.length>=5)break;
+      if(!/^[A-Za-zÀ-ÿ'’.\-]+$/.test(w))break;
+      mots.push(w);
+    }
+    // Mots collés par la lecture : « PaulDUPONT » → « Paul DUPONT »
+    return mots.join(' ').replace(/([a-zà-ÿ])([A-ZÀ-Þ]{2,})/g,'$1 $2').replace(/\s+/g,' ').trim();
+  };
+  let nom='';
+  const m=s.match(/(?:^|[^A-Za-z])C\s?[CG]\s?[S5$](?![A-Za-z])(.{0,80})/i);
+  if(m)nom=lire(m[1]);
+  if(!nom){
+    const m2=s.match(/N\s*[°º"o0*]?\s*[O0]\s*R\s*[:|.]?\s*\d{5,7}\b(.{0,60}?)[EÉ][QO0]U[I1l|!]?P[EÉ€]/i);
+    if(m2){const m3=m2[1].match(/\d{1,3}\s+([A-Za-zÀ-ÿ'’.\- ]{3,})$/);if(m3)nom=lire(m3[1]);}
+  }
+  if(trouve&&(!nom||norm(nom)===norm(trouve)||norm(trouve).includes(norm(nom))||norm(nom).includes(norm(trouve))))return trouve.toUpperCase();
+  if(nom.replace(/[^A-Za-zÀ-ÿ]/g,'').length>=3)return nom.toUpperCase();
+  return trouve?trouve.toUpperCase():null;
 }
 
 // ── Écran OR de DCSnet Neo ──
@@ -1081,17 +1121,17 @@ function ocrCodeSite(code){
 function ocrAnalyserDCS(texte,texteVIN){
   const t=String(texte||'').replace(/\r/g,''),plat=t.replace(/\s+/g,' ');
   const r={code_site:null,nor:null,ccs:null,vin:null,modele:null,kilometrage:null,interventions:[]};
-  let m=plat.match(/\b(G[I1l]DA[A-Z]{3,8})\b/)||plat.match(/\b([A-Z]{6,14})\s+N\s*[°º"o0*]?\s*[O0]\s*R\b/);
+  let m=plat.match(/\b(G[I1l]DA[A-Z0-9]{3,8})\b/)||plat.match(/\b([A-Z]{6,14})\s+N\s*[°º"'o0*]?\s*[O0]\s*R\b/);
   if(m)r.code_site=ocrCodeSite(m[1].replace(/^G[1l]/,'GI'));
-  m=plat.match(/N\s*[°º"o0*]?\s*[O0]\s*R\s*[:|.]?\s*(\d{5,7})/i)
-    ||plat.match(/\b[O0]\s*R\s*N\s*[°º"o0*•.]?\s*[:|.]?\s*(\d{5,7})/i)   // OR papier : « OR N° 652811 »
-    ||plat.match(/\bG[I1l]DA[A-Z]{3,8}\s+(\d{6})\b/);
+  m=plat.match(/N\s*[°º"'’`o0*.]?\s*[O0Q]\s*R\s*[:|.;]?\s*(\d{5,7})(?!\d)/i)
+    ||plat.match(/\b[O0]\s*R\s*N\s*[°º"'’o0*•.]?\s*[:|.]?\s*(\d{5,7})(?!\d)/i)   // OR papier : « OR N° 652811 »
+    ||plat.match(/\bG[I1l]DA[A-Z0-9]{3,8}\s+(?:N\S{0,4}\s+)?(\d{6})\b/)
+    ||plat.match(/(?:^|\s)(\d{6})\s*[|:]?\s*C\s?[CG]\s?[S5$]\b/i);             // numéro juste avant « CCS »
   if(m)r.nor=m[1].slice(-6);
   // OR papier : « OR N° 652811  Le 23/11/2026 à 14:39 » → date de l'OR
   m=plat.match(/\b[O0]\s*R\s*N\s*[°º"o0*•.]?\s*[:|.]?\s*\d{5,7}\s+L[ea]\s+(\d{2}[\/.]\d{2}[\/.]\d{4})/i);
   if(m)r.date_or=m[1];
-  m=plat.match(/CCS\s*[|:]?\s*\d{0,3}\s+([A-Za-zÀ-ÿ'’\-]+(?:\s+[A-Za-zÀ-ÿ'’\-]+){0,4}?)\s+[EÉ]QU[I1l]PE/i);
-  if(m)r.ccs=m[1].replace(/\s+/g,' ').trim().toUpperCase();
+  r.ccs=ocrCCS(plat);
   r.vin=ocrVIN((texteVIN||'')+'\n'+t)||null;
   m=plat.match(/\d{2}[\/.]\d{2}[\/.]\d{4}\s+(\d{1,3}(?:[ .]\d{3})+|\d{1,7})\b/);
   if(m)r.kilometrage=m[1].replace(/[ .]/g,'');
@@ -1815,6 +1855,7 @@ window.saveDossier=function(){
   else if(_editingDossierId)key=_editingDossierId;
   else key=siteKey+'_OR_'+norKey;
   const fbKey='controle_garantie/'+key;
+  if(window._captureDataUrl)window._captureDossier=key; // capture liée à ce dossier (réimpression depuis la fiche)
   // Sauvegarde avec fallback file d'attente hors-ligne
   saveWithQueue(fbKey,obj,existant);
 };
@@ -1946,14 +1987,14 @@ function readCaptureBlob(blob){
   reader.onload=ev=>{
     const img=new Image();
     img.onload=()=>{
-      const maxW=1400;
+      const maxW=2400;   // assez de pixels pour un texte net à l'impression
       const scale=img.width>maxW?maxW/img.width:1;
       const cv=document.createElement('canvas');
       cv.width=Math.round(img.width*scale);cv.height=Math.round(img.height*scale);
       const ctx=cv.getContext('2d');
       ctx.fillStyle='#fff';ctx.fillRect(0,0,cv.width,cv.height);
       ctx.drawImage(img,0,0,cv.width,cv.height);
-      window._captureDataUrl=cv.toDataURL('image/jpeg',0.85);
+      window._captureDataUrl=cv.toDataURL('image/jpeg',0.92);
       window._captureW=cv.width;   // dimensions mémorisées (fiable pour le PDF)
       window._captureH=cv.height;
       const prev=document.getElementById('capture-preview');
@@ -1970,7 +2011,7 @@ function readCaptureBlob(blob){
 }
 window.clearCapture=function(){
   window._captureDataUrl=null;
-  window._captureW=null;window._captureH=null;
+  window._captureW=null;window._captureH=null;window._captureDossier=null;
   const prev=document.getElementById('capture-preview');
   if(prev){prev.src='';prev.style.display='none';}
   const ph=document.getElementById('capture-placeholder');if(ph)ph.style.display='block';
@@ -2233,12 +2274,13 @@ window.generatePDF=async function(){
       // La capture ne doit pas empiéter sur l'espace réservé au contrôleur
       let placeRestante=283-y-8-ESPACE_CONTROLEUR;
       // Trop peu de place pour une capture lisible → elle passe en pleine page, page 2
-      const hPleine=Math.min(maxW*ih/iw,250);
+      const hPleine=Math.min(Math.min(maxW,iw*0.37)*ih/iw,250);
       if(placeRestante<Math.min(hPleine,140)){
         doc.addPage();y=20;placeRestante=283-y-8-ESPACE_CONTROLEUR;
       }
       const maxH=placeRestante;
-      let w=maxW, h=w*ih/iw;
+      // Petite capture : pas agrandie au-delà de ~1,4× sa taille écran (sinon floue et énorme)
+      let w=Math.min(maxW,iw*0.37), h=w*ih/iw;
       if(h>maxH){h=maxH;w=h*iw/ih;}
       w=Math.round(w);h=Math.round(h);
       // Titre zone capture (bandeau orange)
@@ -2258,21 +2300,29 @@ window.generatePDF=async function(){
   // ── PIED DE PAGE : ligne tout en bas + contrôleur en dessous ──
   // Position fixe en bas de page pour garantir une seule page
   const pageH=297; // hauteur A4 en mm
+  const controleur=(document.getElementById('f-correspondant').value||_currentUser||'—');
+  const nbPages=doc.getNumberOfPages();
+  const piedDePage=(yF,num)=>{
+    // Ligne tout en bas
+    doc.setDrawColor(0,180,140);doc.setLineWidth(0.5);
+    doc.line(15,yF,195,yF);
+    // Nom du contrôleur en dessous de la ligne
+    yF+=6;
+    doc.setFontSize(9);doc.setFont('helvetica','normal');doc.setTextColor(110,120,140);
+    doc.text('Contrôlé par :',18,yF);
+    doc.setFont('helvetica','bold');doc.setTextColor(30,35,50);
+    doc.text(controleur,52,yF);
+    doc.setFont('helvetica','normal');doc.setTextColor(110,120,140);
+    doc.text('Date : '+new Date().toLocaleDateString('fr-FR'),150,yF);
+    if(nbPages>1){doc.setFontSize(8);doc.text('Page '+num+' / '+nbPages,195,yF+5,{align:'right'});}
+  };
+  // Pages précédentes (ex. capture passée en page 2) : même pied de page en bas
+  for(let i=1;i<nbPages;i++){doc.setPage(i);piedDePage(pageH-18,i);}
+  doc.setPage(nbPages);
   let yFooter=pageH-18;
   // Si le contenu descend trop bas, on place le pied juste après (sécurité)
   if(y>yFooter-4)yFooter=Math.min(y+6,pageH-12);
-  // Ligne tout en bas
-  doc.setDrawColor(0,180,140);doc.setLineWidth(0.5);
-  doc.line(15,yFooter,195,yFooter);
-  // Nom du contrôleur en dessous de la ligne
-  yFooter+=6;
-  doc.setFontSize(9);doc.setFont('helvetica','normal');doc.setTextColor(110,120,140);
-  doc.text('Contrôlé par :',18,yFooter);
-  doc.setFont('helvetica','bold');doc.setTextColor(30,35,50);
-  const controleur=(document.getElementById('f-correspondant').value||_currentUser||'—');
-  doc.text(controleur,52,yFooter);
-  doc.setFont('helvetica','normal');doc.setTextColor(110,120,140);
-  doc.text('Date : '+new Date().toLocaleDateString('fr-FR'),150,yFooter);
+  piedDePage(yFooter,nbPages);
 
   // Nom fichier : Controle_Garantie_KVPS_OR_chassis.pdf
   const kvps=SITE_KVPS[site]||'00000';
@@ -2993,6 +3043,8 @@ window.deleteDetail=function(id){
 
 // Charger un dossier dans le formulaire (pour PDF/impression depuis le détail)
 function loadDossierIntoForm(d){
+  // La capture du motif de retour appartient au dossier en cours de saisie : ne pas la réutiliser sur un autre dossier
+  if(window.clearCapture&&window._captureDossier!==d._id)clearCapture();
   document.getElementById('f-nor').value=d.nor||'';
   document.getElementById('f-vin').value=d.vin||'';
   document.getElementById('f-site').value=d.site||'';
