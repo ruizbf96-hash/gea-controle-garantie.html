@@ -2271,14 +2271,10 @@ window.generatePDF=async function(){
     try{
       const iw=window._captureW, ih=window._captureH;
       const maxW=180;
-      // La capture ne doit pas empiéter sur l'espace réservé au contrôleur
-      let placeRestante=283-y-8-ESPACE_CONTROLEUR;
-      // Trop peu de place pour une capture lisible → elle passe en pleine page, page 2
-      const hPleine=Math.min(Math.min(maxW,iw*0.37)*ih/iw,250);
-      if(placeRestante<Math.min(hPleine,140)){
-        doc.addPage();y=20;placeRestante=283-y-8-ESPACE_CONTROLEUR;
-      }
-      const maxH=placeRestante;
+      // Une seule page : la capture est réduite pour tenir dans la place restante,
+      // au-dessus de l'espace réservé au contrôleur (jamais de 2e page)
+      const placeRestante=283-y-5-ESPACE_CONTROLEUR;
+      const maxH=Math.max(30,placeRestante);
       // Petite capture : pas agrandie au-delà de ~1,4× sa taille écran (sinon floue et énorme)
       let w=Math.min(maxW,iw*0.37), h=w*ih/iw;
       if(h>maxH){h=maxH;w=h*iw/ih;}
