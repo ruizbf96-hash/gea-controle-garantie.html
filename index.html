@@ -852,9 +852,10 @@ window.startCapture=async function(){
       return;
     }
     status.textContent='Sélectionnez l\'onglet ou la fenêtre DCSnet / SAGA...';
-    stream=await navigator.mediaDevices.getDisplayMedia({video:true,audio:false,selfBrowserSurface:'exclude'});
+    stream=await navigator.mediaDevices.getDisplayMedia({video:{width:{ideal:7680},height:{ideal:4320},frameRate:{ideal:5,max:15},cursor:'never'},audio:false,selfBrowserSurface:'exclude'});
     const track=stream.getVideoTracks()[0];
     if(!track)throw new Error('aucun flux vidéo reçu');
+    try{track.contentHint='text';}catch(_){}   // texte net : pas de réduction de l'image (Edge)
     status.textContent='Capture en cours...';
 
     // Méthode fiable (onglet Chrome, fenêtre, écran) : lire le flux dans une <video> cachée puis dessiner une image.
@@ -875,6 +876,16 @@ window.startCapture=async function(){
       setTimeout(ok,1500);
     });
     await new Promise(r=>setTimeout(r,300));
+    // Edge envoie d'abord une image réduite : attendre la taille réelle de la fenêtre (2,5 s max)
+    {
+      const cible=(track.getSettings&&track.getSettings().width)||0;
+      let avant=0;
+      for(let i=0;i<10;i++){
+        const vw=video.videoWidth;
+        if(vw&&vw===avant&&(!cible||vw>=cible*0.95))break;
+        avant=vw;await new Promise(r=>setTimeout(r,250));
+      }
+    }
 
     const w=video.videoWidth,h=video.videoHeight;
     if(!w||!h)throw new Error('image vide');
@@ -1024,7 +1035,7 @@ function ocrPreparer(src){
   return new Promise((ok,ko)=>{
     const img=new Image();
     img.onload=()=>{
-      const f=img.width<2200?2:1;
+      const f=img.width<1300?3:img.width<2600?2:1;
       const c=document.createElement('canvas');
       c.width=img.width*f;c.height=img.height*f;
       const x=c.getContext('2d');
@@ -1145,9 +1156,11 @@ function ocrAnalyserDCS(texte,texteVIN){
   const lignes=t.split('\n').map(l=>l.trim()).filter(Boolean);
   let cur=null,lettre=null,fini=false;
   const nouvelle=(l,txt)=>{cur={lettre:l,libelle:txt,texte:[],lignes:[]};r.interventions.push(cur);};
+  const reBarre=/Recherche\s+C\S*\s*\/?\s*V[eé]h|Compte\s+[cd]\S{0,2}[i1l]ent|\bIMPUTATIONS\b/i;
   lignes.forEach(brut=>{
     if(fini)return;
     const l=brut.replace(/\s+/g,' ');
+    if(reBarre.test(l)){if(cur)fini=true;return;}
     if(cur&&reFin.test(l)){fini=true;return;}
     // Lettre seule sur sa ligne (A, B…) : annonce l'intervention suivante
     if(/^[A-J]$/.test(l)){lettre=l;return;}
@@ -1168,6 +1181,7 @@ function ocrAnalyserDCS(texte,texteVIN){
     }
     // Texte du tableau (plainte client, N° IQ) : avant les lignes pièces de l'intervention
     if(cur&&!cur.lignes.length){
+      if(/R[ée]f[ée]rence\s+D[ée]signation|Quantit[ée]\s+Prix|Prix\s+Unitaire/i.test(l))return; // en-tête du tableau
       const txt=l.replace(/^[^A-Za-zÀ-ÿ0-9]*\b[A-Za-z]?\.?\s+(?=[A-ZÀ-Ü]{2})/,'').replace(/\b[lI1|]Q\s*[:n°º]*\s*(\d{9,10})\b/g,'IQ $1');
       if(/\bIQ \d{9,10}\b/.test(txt)||(txt.match(/[A-Za-zÀ-ÿ]{3,}/g)||[]).length>=3)cur.texte.push(txt);
     }
@@ -1178,7 +1192,7 @@ function ocrAnalyserDCS(texte,texteVIN){
   if(!r.interventions.length){
     const ls=ocrLignes(t);
     const pcs=ls.map(l=>{const p=l.match(reLigne);if(!p)return null;const tous=l.match(/(?<![\d.,])\d+[.,]\d{2}(?![\d.,])/g)||[];return{ref:p[1].replace(/\s/g,'').toUpperCase(),montant:ocrNombre(tous[tous.length-1])};}).filter(Boolean);
-    const d=ls.findIndex(l=>/\bL[AE] CLIENTE?\b/i.test(l));
+    const d=ls.findIndex(l=>/\bL[AE] CLIENTE?\b/i.test(l)&&!reBarre.test(l));
     let pl='';
     if(d>=0){const bloc=[];for(let i=d;i<ls.length&&bloc.length<6&&!reLigne.test(ls[i])&&!reFin.test(ls[i]);i++)bloc.push(ls[i]);pl=bloc.join(' ').replace(/\b[lI1|]Q\s*(\d{9,10})/g,'IQ $1');}
     if(pcs.length||pl)r.interventions.push({plainte:pl,lignes:pcs});
